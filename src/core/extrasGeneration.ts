@@ -5,6 +5,8 @@ import {
   type GenerationAdapter,
   type SourceSelection,
 } from '@/type/generation';
+import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import {
   ExtraChapterGenerationReferenceSchema,
   type ExtraChapter,
@@ -210,17 +212,18 @@ export function saveExtraChapterPreview(
     appendChapterVersion: (
       bookId: string,
       chapterId: string,
-      input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord },
+      input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord; cleanup?: ContentCleanupSnapshot },
     ) => { chapter: ExtraChapter; version: { id: string } } | null;
     createChapter: (
       bookId: string,
-      input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord },
+      input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord; cleanup?: ContentCleanupSnapshot },
     ) => ExtraChapter | null;
     upsertAutoChapterSummary?: (bookId: string, chapterId: string, content: string) => ExtraSummary | null;
   },
   input: {
     bookId: string;
     chapterId?: string;
+    cleanup?: ContentCleanupSnapshot;
     content: string;
     generationRecord?: ExtraChapterGenerationRecord;
     mode: ExtraChapterGenerationMode;
@@ -230,6 +233,7 @@ export function saveExtraChapterPreview(
 ) {
   if (input.mode === '重写当前章节' && input.chapterId) {
     const saved = extrasStore.appendChapterVersion(input.bookId, input.chapterId, {
+      cleanup: input.cleanup,
       content: input.content,
       generationRecord: input.generationRecord,
       title: input.title,
@@ -241,6 +245,7 @@ export function saveExtraChapterPreview(
     return { chapter: saved.chapter, versionId: saved.version.id };
   }
   const chapter = extrasStore.createChapter(input.bookId, {
+    cleanup: input.cleanup,
     content: input.content,
     generationRecord: input.generationRecord,
     title: input.title,
@@ -332,12 +337,12 @@ export function createExtraSummaryGenerationAdapter(extrasStore: {
 export function createExtraChapterGenerationAdapter(extrasStore: {
   createChapter: (
     bookId: string,
-    input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord },
+    input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord; cleanup?: ContentCleanupSnapshot },
   ) => ExtraChapter | null;
   appendChapterVersion: (
     bookId: string,
     chapterId: string,
-    input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord },
+    input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord; cleanup?: ContentCleanupSnapshot },
   ) => { chapter: ExtraChapter; version: { id: string } } | null;
   upsertAutoChapterSummary?: (bookId: string, chapterId: string, content: string) => ExtraSummary | null;
 }) {
@@ -365,6 +370,7 @@ export function createExtraChapterGenerationAdapter(extrasStore: {
       if (context.config.chapterMode === '重写当前章节' && context.config.chapterId) {
         const saved = extrasStore.appendChapterVersion(context.config.bookId, context.config.chapterId, {
           content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
           generationRecord,
           title: result.title,
         });
@@ -384,6 +390,7 @@ export function createExtraChapterGenerationAdapter(extrasStore: {
 
       const chapter = extrasStore.createChapter(context.config.bookId, {
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         generationRecord,
         title: result.title,
       });

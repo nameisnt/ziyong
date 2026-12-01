@@ -15,6 +15,7 @@ import {
 } from '@/util/contentVersionStore';
 import { validateInplace } from '@/util/zod';
 import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const diaryField = 'sillytavern_phone_diaries';
 
@@ -184,6 +185,7 @@ export const useDiaryStore = defineStore('diary', () => {
       directoryOrder?: number;
       generationRecord?: DiaryEntry['generationRecord'];
       sourceFloorEnd?: number;
+      cleanup?: ContentCleanupSnapshot;
     },
   ) {
     const book = input.bookId ? getBook(input.bookId) : ensureBook(input.perspective, input.bookTitle);
@@ -207,7 +209,7 @@ export const useDiaryStore = defineStore('diary', () => {
       generationRecord: input.generationRecord,
     };
     const version = createContentVersion<DiaryEntryVersion>('diary_version', {
-      cleanup: captureContentCleanupSnapshot(),
+      cleanup: input.cleanup ?? captureContentCleanupSnapshot(),
       content: entry.content,
       generationRecord: entry.generationRecord,
       origin: 'original',

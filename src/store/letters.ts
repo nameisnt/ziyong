@@ -12,6 +12,7 @@ import {
 } from '@/util/contentVersionStore';
 import { validateInplace } from '@/util/zod';
 import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const lettersField = 'sillytavern_phone_letters';
 
@@ -121,6 +122,7 @@ export const useLettersStore = defineStore('letters', () => {
         bookTitle?: string;
         generationRecord?: LetterEntry['generationRecord'];
         generationReplay?: LetterEntry['generationReplay'];
+        cleanup?: ContentCleanupSnapshot;
       },
   ) {
     const participants = [input.sender, input.receiver];
@@ -146,7 +148,7 @@ export const useLettersStore = defineStore('letters', () => {
       versions: [],
     };
     const version = createContentVersion<LetterEntryVersion>('letter_version', {
-      cleanup: captureContentCleanupSnapshot(),
+      cleanup: input.cleanup ?? captureContentCleanupSnapshot(),
       content: entry.content,
       format: entry.format,
       formatName: entry.formatName,

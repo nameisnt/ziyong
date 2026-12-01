@@ -4,6 +4,8 @@ import {
   type GenerationAdapter,
   type SimpleXmlResult,
 } from '@/type/generation';
+import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import type { TheaterEntry } from '@/type/theater';
 import { parseTheaterXmlResult } from '@/util/generation';
 import { parseConfiguredOutput } from '@/util/outputParsing';
@@ -27,12 +29,12 @@ export type TheaterGenerateConfig = z.infer<typeof TheaterGenerateConfigSchema>;
 export function createTheaterGenerationAdapter(theaterStore: {
   createEntry: (
     input: Pick<TheaterEntry, 'title' | 'content' | 'renderMode' | 'typeName'> &
-      Partial<Pick<TheaterEntry, 'generationRecord' | 'generationReplay' | 'typeId'>>,
+      Partial<Pick<TheaterEntry, 'generationRecord' | 'generationReplay' | 'typeId'>> & { cleanup?: ContentCleanupSnapshot },
   ) => TheaterEntry;
   appendEntryVersion: (
     entryId: string,
     input: Pick<TheaterEntry, 'title' | 'content' | 'renderMode'> &
-      Partial<Pick<TheaterEntry, 'generationRecord' | 'generationReplay'>>,
+      Partial<Pick<TheaterEntry, 'generationRecord' | 'generationReplay'>> & { cleanup?: ContentCleanupSnapshot },
   ) => { entry: TheaterEntry; version: { id: string } } | null;
 }) {
   return {
@@ -64,6 +66,7 @@ export function createTheaterGenerationAdapter(theaterStore: {
       if (context.config.mode === 'rewrite' && context.config.entryId) {
         const saved = theaterStore.appendEntryVersion(context.config.entryId, {
           content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
           generationRecord: context.generationRecord,
           renderMode: 'markdown',
           title: result.title,
@@ -77,6 +80,7 @@ export function createTheaterGenerationAdapter(theaterStore: {
       }
       const entry = theaterStore.createEntry({
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         generationRecord: context.generationRecord,
         renderMode: 'markdown',
         title: result.title,

@@ -1,4 +1,6 @@
 import type { GenerationAdapter, XmlParseResult } from '@/type/generation';
+import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import type { CharacterRef, DiaryEntry } from '@/type/diary';
 import { GenerationRequestPartsSchema } from '@/type/generation';
 import { parseSimpleXmlResult } from '@/util/generation';
@@ -172,6 +174,7 @@ export function createDiaryGenerationAdapter(diaryStore: {
       bookTitle?: string;
       directoryOrder?: number;
       generationRecord?: DiaryEntry['generationRecord'];
+      cleanup?: ContentCleanupSnapshot;
       sourceFloorEnd?: number;
     },
   ) => { book: { id: string }; entry: DiaryEntry } | null;
@@ -211,6 +214,7 @@ export function createDiaryGenerationAdapter(diaryStore: {
         bookId: context.config.bookId,
         bookTitle: context.config.bookTitle || undefined,
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         kind: 'normal',
         occurredAt: result.occurredAt || context.config.occurredAt,
         perspective: context.config.perspective,
@@ -244,6 +248,7 @@ export function createDiaryReadReactionGenerationAdapter(diaryStore: {
       bookTitle?: string;
       directoryOrder?: number;
       generationRecord?: DiaryEntry['generationRecord'];
+      cleanup?: ContentCleanupSnapshot;
       sourceFloorEnd?: number;
     },
   ) => { book: { id: string }; entry: DiaryEntry } | null;
@@ -284,6 +289,7 @@ export function createDiaryReadReactionGenerationAdapter(diaryStore: {
         bookId: context.config.bookId || undefined,
         bookTitle: context.config.bookTitle || undefined,
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         kind: 'read-reaction',
         occurredAt: result.occurredAt || context.config.occurredAt,
         perspective: context.config.perspective,

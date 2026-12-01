@@ -86,6 +86,11 @@
             <span>{{ app.name }}</span>
           </label>
         </div>
+        <PresetOwnershipPanel
+          kind="plugin"
+          :preset-label="presetName"
+          :preset-name="pluginPresetSelection(pluginPresetId)"
+        />
       </section>
 
       <PresetOwnershipPanel v-if="!errorMessage && preset && !pluginPreset" :preset-name="presetName" />
@@ -352,6 +357,7 @@ import type { BaibaiPresetGroup, PresetDisplayNode, TavernPreset, TavernPresetPr
 import PresetOwnershipPanel from './PresetOwnershipPanel.vue';
 import PresetPromptRow from '../PresetPromptRow.vue';
 import PresetNativeGrouping from '../PresetNativeGrouping.vue';
+import { pluginPresetSelection } from '../pluginPreset';
 
 const props = defineProps<{
   busyPromptIds: Set<string>;
@@ -367,6 +373,7 @@ const props = defineProps<{
   pluginPreset: boolean;
   pluginPresetBuiltIn: boolean;
   pluginPresetHidden: boolean;
+  pluginPresetId: string;
   preset: TavernPreset | null;
   presetDeletable: boolean;
   presetMovable: boolean;

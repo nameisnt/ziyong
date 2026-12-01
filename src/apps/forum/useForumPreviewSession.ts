@@ -1,4 +1,5 @@
 import { createForumReplySnapshots, materializeForumReplies, persistForumReplyDrafts } from '@/core/forumGeneration';
+import { contentCleanupForPreview } from '@/util/contentCleanup';
 import { useForumStore } from '@/store/forum';
 import type { GenerationReplaySnapshot, HiddenGenerationRecord } from '@/type/generation';
 import { parseForumRepliesXmlResult, parseForumXmlResult } from '@/util/generation';
@@ -85,6 +86,7 @@ export function useForumPreviewSession(options: ForumPreviewSessionOptions) {
           ? options.store.appendThreadVersion(board.id, preview.targetThreadId, {
               author: preview.author,
               content: preview.content,
+              cleanup: contentCleanupForPreview(preview),
               generationRecord,
               replies: replySnapshots,
               title: preview.title,
@@ -92,6 +94,7 @@ export function useForumPreviewSession(options: ForumPreviewSessionOptions) {
           : options.store.createThread(board.id, {
               author: preview.author,
               content: preview.content,
+              cleanup: contentCleanupForPreview(preview),
               generationRecord,
               replies: replySnapshots,
               title: preview.title,

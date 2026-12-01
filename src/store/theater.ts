@@ -12,6 +12,7 @@ import {
 import { validateInplace } from '@/util/zod';
 import { wrapLegacyTheaterFrontend } from '@/util/theaterMixedContent';
 import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const theaterField = 'sillytavern_phone_theater';
 
@@ -75,7 +76,7 @@ export const useTheaterStore = defineStore('theater', () => {
 
   function createEntry(
     input: Pick<TheaterEntry, 'title' | 'content' | 'renderMode' | 'typeName'> &
-      Partial<Pick<TheaterEntry, 'generationRecord' | 'generationReplay' | 'typeId'>>,
+      Partial<Pick<TheaterEntry, 'generationRecord' | 'generationReplay' | 'typeId'>> & { cleanup?: ContentCleanupSnapshot },
   ) {
     const timestamp = nowIso();
     const entry: TheaterEntry = {
@@ -94,7 +95,7 @@ export const useTheaterStore = defineStore('theater', () => {
       versions: [],
     };
     const version = createContentVersion<TheaterEntryVersion>('theater_version', {
-      cleanup: captureContentCleanupSnapshot(),
+      cleanup: input.cleanup ?? captureContentCleanupSnapshot(),
       content: entry.content,
       generationRecord: entry.generationRecord,
       generationReplay: entry.generationReplay,

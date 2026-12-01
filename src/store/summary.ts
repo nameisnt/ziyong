@@ -3,6 +3,7 @@ import { useRegexDisplayStore } from '@/apps/regex-display/store';
 import { createFailedDraftCollection } from '@/store/failedDrafts';
 import { SummaryScopeDataSchema, type SummaryBook, type SummaryEntry, type SummaryEntryVersion } from '@/type/summary';
 import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import {
   activateContentVersion,
   appendContentVersion,
@@ -137,6 +138,7 @@ export const useSummaryStore = defineStore('summary', () => {
       directoryOrder?: number;
       generationRecord?: SummaryEntry['generationRecord'];
       sourceFloorEnd?: number;
+      cleanup?: ContentCleanupSnapshot;
     },
   ) {
     const book = getBook(bookId);

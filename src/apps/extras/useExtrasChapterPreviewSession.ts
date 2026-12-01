@@ -4,6 +4,7 @@ import {
   type ExtraChapterGenerateConfig,
   type ExtraChapterGenerationMode,
 } from '@/core/extrasGeneration';
+import { contentCleanupForPreview } from '@/util/contentCleanup';
 import type { ExtraChapterGenerationRecord } from '@/type/extra';
 import { parseSimpleXmlResult } from '@/util/generation';
 import { completePreviewSave } from '@/util/previewSave';
@@ -56,6 +57,7 @@ export function useExtrasChapterPreviewSession(options: ExtraChapterPreviewSessi
     const saved = saveExtraChapterPreview(options.store, {
       bookId,
       chapterId,
+      cleanup: contentCleanupForPreview(preview),
       content: preview.content,
       generationRecord: preview.generationRecord,
       mode: preview.mode,

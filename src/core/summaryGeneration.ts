@@ -6,6 +6,8 @@ import {
   type GenerationAdapter,
   type SimpleXmlResult,
 } from '@/type/generation';
+import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import { parseSimpleXmlResult } from '@/util/generation';
 import { parseConfiguredOutput } from '@/util/outputParsing';
 import { parsePrettified } from '@/util/zod';
@@ -26,6 +28,7 @@ export function createSummaryGenerationAdapter(summaryStore: {
     entryId: string,
     input: Pick<SummaryEntry, 'title' | 'content'> & {
       generationRecord?: SummaryEntry['generationRecord'];
+      cleanup?: ContentCleanupSnapshot;
       rangeLabel?: string;
     },
   ) => { entry: SummaryEntry } | null;
@@ -34,6 +37,7 @@ export function createSummaryGenerationAdapter(summaryStore: {
     input: Pick<SummaryEntry, 'title' | 'content' | 'rangeLabel'> & {
       directoryOrder?: number;
       generationRecord?: SummaryEntry['generationRecord'];
+      cleanup?: ContentCleanupSnapshot;
       sourceFloorEnd?: number;
     },
   ) => SummaryEntry | null;
@@ -59,6 +63,7 @@ export function createSummaryGenerationAdapter(summaryStore: {
       if (entryId) {
         const appended = summaryStore.appendEntryVersion(context.config.bookId, entryId, {
           content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
           generationRecord: context.generationRecord,
           rangeLabel: context.source.label,
           title: result.title,
@@ -73,6 +78,7 @@ export function createSummaryGenerationAdapter(summaryStore: {
       }
       const entry = summaryStore.createEntry(context.config.bookId, {
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         rangeLabel: context.source.label,
         directoryOrder: sourceFloorEnd,
         generationRecord: context.generationRecord,

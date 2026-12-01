@@ -20,7 +20,10 @@ test('preset management owns reading rules and preset link independently owns ch
   assert.match(detail, /PresetOwnershipPanel/u);
   assert.match(detail, /v-if="[^"]*!pluginPreset"/u);
   assert.match(ownership, /readerCleanupRuleIds/u);
-  assert.match(ownership, /<details class="pc-section-card pc-preset-owner">/u);
+  assert.match(ownership, /<details v-else class="pc-section-card pc-preset-owner">/u);
+  assert.match(ownership, /kind === 'plugin'/u);
+  assert.match(detail, /kind="plugin"/u);
+  assert.match(detail, /pluginPresetSelection\(pluginPresetId\)/u);
   assert.doesNotMatch(ownership, /<details class="pc-section-card pc-preset-owner" open>/u);
   assert.doesNotMatch(ownership, /saveBinding|removeBinding/u);
   assert.doesNotMatch(managerIndex, /key: 'preset-link'|scopeSwitchHandler:/u);

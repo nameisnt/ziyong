@@ -220,6 +220,7 @@
 </template>
 
 <script setup lang="ts">
+import { contentCleanupForPreview } from '@/util/contentCleanup';
 import SummaryBatchPage from '@/apps/summary/SummaryBatchPage.vue';
 import SummaryBookPage from '@/apps/summary/SummaryBookPage.vue';
 import SummaryBookEditorPage from '@/apps/summary/SummaryBookEditorPage.vue';
@@ -895,6 +896,7 @@ function savePreview() {
   if (preview.action === 'rewrite' && preview.targetEntryId) {
     const appended = summary.appendEntryVersion(bookId, preview.targetEntryId, {
       content: preview.content,
+      cleanup: contentCleanupForPreview(preview),
       generationRecord: preview.generationRecord,
       rangeLabel: preview.source.label,
       title: preview.title,
@@ -919,6 +921,7 @@ function savePreview() {
 
   const entry = summary.createEntry(bookId, {
     content: preview.content,
+    cleanup: contentCleanupForPreview(preview),
     directoryOrder: preview.source.floorEnd,
     generationRecord: preview.generationRecord,
     rangeLabel: preview.source.label,

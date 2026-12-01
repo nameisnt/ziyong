@@ -22,6 +22,7 @@ import {
 } from '@/util/extraGenerationRecords';
 import { validateInplace } from '@/util/zod';
 import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const extrasField = 'sillytavern_phone_extras';
 
@@ -125,7 +126,7 @@ export const useExtrasStore = defineStore('extras', () => {
 
   function createChapter(
     bookId: string,
-    input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord },
+    input: Pick<ExtraChapter, 'title' | 'content'> & { generationRecord?: ExtraChapterGenerationRecord; cleanup?: ContentCleanupSnapshot },
   ) {
     const book = getBook(bookId);
     if (!book) return null;
@@ -143,7 +144,7 @@ export const useExtrasStore = defineStore('extras', () => {
       updatedAt: timestamp,
     };
     const version = createContentVersion<ExtraChapterVersion>('extra_version', {
-      cleanup: captureContentCleanupSnapshot(),
+      cleanup: input.cleanup ?? captureContentCleanupSnapshot(),
       content: chapter.content,
       generationRecord: input.generationRecord,
       origin: 'original',

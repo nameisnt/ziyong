@@ -231,6 +231,7 @@
 </template>
 
 <script setup lang="ts">
+import { contentCleanupForPreview } from '@/util/contentCleanup';
 import BaguDetailPage from '@/components/BaguDetailPage.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import FailedDraftRepairPage from '@/components/FailedDraftRepairPage.vue';
@@ -1258,6 +1259,7 @@ function savePreview() {
     preview.mode === 'rewrite' && preview.targetEntryId
       ? theater.appendEntryVersion(preview.targetEntryId, {
           content: preview.content,
+          cleanup: contentCleanupForPreview(preview),
           generationRecord:
             preview.generationRecord ||
             (preview.replay ? createHiddenGenerationRecord('generate', preview.replay) : undefined),
@@ -1266,6 +1268,7 @@ function savePreview() {
         })
       : theater.createEntry({
           content: preview.content,
+          cleanup: contentCleanupForPreview(preview),
           generationRecord:
             preview.generationRecord ||
             (preview.replay ? createHiddenGenerationRecord('generate', preview.replay) : undefined),

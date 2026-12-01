@@ -1,5 +1,29 @@
 <template>
-  <details class="pc-section-card pc-preset-owner">
+  <div v-if="kind === 'plugin'" class="pc-preset-cleanup-binding">
+    <header class="pc-preset-cleanup-head">
+      <strong>
+        正文清理
+        <InfoHint text="用此预设生成的内容，保存时会按勾选的规则清理正文；阅读时按内容里保存的规则显示。" />
+      </strong>
+      <small>{{ draftReaderCleanupRuleIds.length ? `已选 ${draftReaderCleanupRuleIds.length} 条` : '未选择' }}</small>
+    </header>
+    <div v-if="readerCleanupRules.length" class="pc-preset-cleanup-list">
+      <label v-for="rule in readerCleanupRules" :key="rule.id" class="pc-preset-cleanup-item">
+        <input
+          type="checkbox"
+          :checked="draftReaderCleanupRuleIds.includes(rule.id ?? '')"
+          @change="toggleCleanupRule(rule.id ?? '', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>{{ rule.name || '未命名规则' }}</span>
+      </label>
+    </div>
+    <p v-else class="pc-preset-cleanup-empty">正则显示里还没有可用的替换规则。</p>
+    <div class="pc-form-actions pc-preset-cleanup-action">
+      <button class="pc-primary-btn" type="button" @click="saveReaderProfile">保存正文清理</button>
+    </div>
+  </div>
+
+  <details v-else class="pc-section-card pc-preset-owner">
     <summary class="pc-preset-owner-head">
       <div>
         <strong>
@@ -63,7 +87,7 @@
             <span>{{ rule.name || '未命名规则' }}</span>
           </label>
         </div>
-        <p v-else>正则显示中标记为“正文清理”的规则会显示在这里。</p>
+        <p v-else>正则显示里的替换规则会显示在这里。</p>
       </details>
 
       <div class="pc-form-actions pc-preset-owner-rule-action">
@@ -79,8 +103,16 @@ import { usePresetLinkStore, type PresetReaderProfile } from '@/apps/preset-link
 import InfoHint from '@/components/InfoHint.vue';
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
 import { buildRegexRuleOptions, getRegexRulesByOperation } from '@/util/regexDisplay';
+import { computed, ref, watch } from 'vue';
 
-const props = defineProps<{ presetName: string }>();
+const props = withDefaults(
+  defineProps<{
+    kind?: 'tavern' | 'plugin';
+    presetLabel?: string;
+    presetName: string;
+  }>(),
+  { kind: 'tavern', presetLabel: '' },
+);
 const presetLinks = usePresetLinkStore();
 const regexDisplay = useRegexDisplayStore();
 const draftReaderCleanupRuleIds = ref<string[]>([]);
@@ -136,7 +168,11 @@ function saveReaderProfile() {
     readerContentRuleId: draftReaderContentRuleId.value,
     readerTitleRuleId: draftReaderTitleRuleId.value,
   });
-  toastr.success(`已保存预设“${props.presetName}”的阅读规则`);
+  toastr.success(
+    props.kind === 'plugin'
+      ? `已保存预设“${props.presetLabel || props.presetName}”的正文清理规则`
+      : `已保存预设“${props.presetName}”的阅读规则`,
+  );
 }
 
 watch([() => props.presetName, () => presetLinks.revision], refresh, { immediate: true });
@@ -198,44 +234,32 @@ watch([() => props.presetName, () => presetLinks.revision], refresh, { immediate
   justify-content: space-between;
   gap: 10px;
 }
-.pc-preset-cleanup summary {
-  cursor: pointer;
-  color: var(--pc-text);
-  font-weight: 700;
+.pc-preset-cleanup-binding {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  border-top: 1px solid var(--pc-border);
+  padding-top: 12px;
+}
+.pc-preset-cleanup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pc-preset-cleanup-head small,
+.pc-preset-cleanup-empty {
+  color: var(--pc-muted);
+  font-size: 12px;
 }
 .pc-preset-cleanup-list {
   display: grid;
-  gap: 8px;
-  padding-top: 10px;
+  gap: 6px;
 }
 .pc-preset-cleanup-item {
   justify-content: flex-start;
-  font-size: 13px;
 }
-.pc-preset-cleanup p {
-  margin: 10px 0 0;
-}
-.pc-preset-owner-rule-action {
-  justify-content: flex-end;
-  padding-top: 0;
-}
-.pc-preset-owner-conflict {
-  display: grid;
-  gap: 7px;
-  padding: 9px;
-  border: 1px solid color-mix(in srgb, var(--pc-danger) 34%, var(--pc-border) 66%);
-  border-radius: var(--pc-control-radius);
-  color: var(--pc-text);
-  font-size: 12px;
-}
-.pc-preset-owner-conflict > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-@media (max-width: 370px) {
-  .pc-preset-owner-rules {
-    grid-template-columns: 1fr;
-  }
+.pc-preset-cleanup-action {
+  margin: 0;
 }
 </style>

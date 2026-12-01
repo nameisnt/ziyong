@@ -8,6 +8,8 @@ import {
   type ForumXmlResult,
   type SourceSelection,
 } from '@/type/generation';
+import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import type { ForumBoard, ForumReply, ForumThread } from '@/type/forum';
 import { parseForumRepliesXmlResult, parseForumXmlResult } from '@/util/generation';
 import { parseConfiguredOutput } from '@/util/outputParsing';
@@ -127,7 +129,7 @@ export function createForumThreadGenerationAdapter(forumStore: {
   createThread: (
     boardId: string,
     input: Pick<ForumThread, 'title' | 'author' | 'content'> &
-      Partial<Pick<ForumThread, 'generationRecord' | 'generationReplay' | 'replies'>>,
+      Partial<Pick<ForumThread, 'generationRecord' | 'generationReplay' | 'replies'>> & { cleanup?: ContentCleanupSnapshot },
   ) => { board: ForumBoard; thread: ForumThread } | null;
   createReply: (boardId: string, threadId: string, input: ForumReplyDraftInput) => ForumReply | null;
   ensureBoard: (
@@ -140,7 +142,7 @@ export function createForumThreadGenerationAdapter(forumStore: {
     boardId: string,
     threadId: string,
     input: Pick<ForumThread, 'title' | 'author' | 'content' | 'replies'> &
-      Partial<Pick<ForumThread, 'generationRecord' | 'generationReplay'>>,
+      Partial<Pick<ForumThread, 'generationRecord' | 'generationReplay'>> & { cleanup?: ContentCleanupSnapshot },
   ) => { board: ForumBoard; thread: ForumThread; version: { id: string } } | null;
 }) {
   return {
@@ -171,6 +173,7 @@ export function createForumThreadGenerationAdapter(forumStore: {
         const saved = forumStore.appendThreadVersion(context.config.boardId, context.config.threadId, {
           author: result.author,
           content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
           generationRecord: context.generationRecord,
           replies,
           title: result.title,
@@ -197,6 +200,7 @@ export function createForumThreadGenerationAdapter(forumStore: {
       const created = forumStore.createThread(board.id, {
         author: result.author,
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         generationRecord: context.generationRecord,
         title: result.title,
       });

@@ -152,6 +152,7 @@
 </template>
 
 <script setup lang="ts">
+import { contentCleanupForPreview } from '@/util/contentCleanup';
 import FailedDraftPage from '@/components/FailedDraftPage.vue';
 import LettersBookPage from '@/apps/letters/LettersBookPage.vue';
 import LettersBookEditorPage from '@/apps/letters/LettersBookEditorPage.vue';
@@ -1036,6 +1037,7 @@ function savePreview() {
     preview.mode === 'rewrite' && preview.bookId && preview.targetEntryId
       ? letters.appendEntryVersion(preview.bookId, preview.targetEntryId, {
           content: preview.content,
+          cleanup: contentCleanupForPreview(preview),
           format: preview.format,
           formatName: formatLabel(preview.format),
           formatPrompt: preview.formatPrompt,
@@ -1048,6 +1050,7 @@ function savePreview() {
           bookId: preview.bookId || undefined,
           bookTitle: preview.bookTitle,
           content: preview.content,
+          cleanup: contentCleanupForPreview(preview),
           format: preview.format,
           formatName: formatLabel(preview.format),
           formatPrompt: preview.formatPrompt,

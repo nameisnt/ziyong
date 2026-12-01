@@ -5,6 +5,8 @@ import {
   type GenerationAdapter,
   type SimpleXmlResult,
 } from '@/type/generation';
+import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import type { LetterBook, LetterEntry, LetterFormat } from '@/type/letter';
 import { LetterFormatSchema } from '@/type/letter';
 import { parseSimpleXmlResult } from '@/util/generation';
@@ -46,6 +48,7 @@ export function createLettersGenerationAdapter(lettersStore: {
       bookId?: string;
       bookTitle?: string;
       generationRecord?: LetterEntry['generationRecord'];
+      cleanup?: ContentCleanupSnapshot;
       generationReplay?: LetterEntry['generationReplay'];
     },
   ) => { book: LetterBook; entry: LetterEntry } | null;
@@ -53,7 +56,7 @@ export function createLettersGenerationAdapter(lettersStore: {
     bookId: string,
     entryId: string,
     input: Pick<LetterEntry, 'title' | 'content' | 'format'> &
-      Partial<Pick<LetterEntry, 'generationRecord' | 'generationReplay'>>,
+      Partial<Pick<LetterEntry, 'generationRecord' | 'generationReplay'>> & { cleanup?: ContentCleanupSnapshot },
   ) => { book: LetterBook; entry: LetterEntry; version: { id: string } } | null;
 }) {
   return {
@@ -81,6 +84,7 @@ export function createLettersGenerationAdapter(lettersStore: {
       if (context.config.mode === 'rewrite' && context.config.bookId && context.config.entryId) {
         const saved = lettersStore.appendEntryVersion(context.config.bookId, context.config.entryId, {
           content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
           format: context.config.format,
           generationRecord: context.generationRecord,
           title: result.title,
@@ -97,6 +101,7 @@ export function createLettersGenerationAdapter(lettersStore: {
         bookId: context.config.bookId || undefined,
         bookTitle: context.config.bookTitle || undefined,
         content: result.content,
+        cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
         format: context.config.format,
         generationRecord: context.generationRecord,
         receiver: context.config.receiver,

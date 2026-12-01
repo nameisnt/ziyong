@@ -226,6 +226,7 @@
 </template>
 
 <script setup lang="ts">
+import { contentCleanupForPreview } from '@/util/contentCleanup';
 import DiaryBookPage from '@/apps/diary/DiaryBookPage.vue';
 import DiaryBookEditorPage from '@/apps/diary/DiaryBookEditorPage.vue';
 import DiaryBaguPage from '@/apps/diary/DiaryBaguPage.vue';
@@ -1369,6 +1370,7 @@ function savePreview() {
   if (preview.action === 'rewrite' && preview.targetEntryId) {
     const rewritten = diary.appendEntryVersion(preview.bookId, preview.targetEntryId, {
       content: preview.content,
+      cleanup: contentCleanupForPreview(preview),
       generationRecord: preview.generationRecord,
       title: preview.title,
     });
@@ -1385,6 +1387,7 @@ function savePreview() {
       bookId: preview.bookId || undefined,
       bookTitle: preview.bookTitle || undefined,
       content: preview.content,
+      cleanup: contentCleanupForPreview(preview),
       kind: preview.action === 'read-reaction' ? 'read-reaction' : 'normal',
       occurredAt: preview.occurredAt,
       perspective: preview.perspective,

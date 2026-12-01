@@ -35,6 +35,7 @@
       :plugin-preset="isPluginDetail"
       :plugin-preset-built-in="detailPluginPreset?.builtIn === true"
       :plugin-preset-hidden="detailPluginPreset?.hidden === true"
+      :plugin-preset-id="detailPluginPresetId"
       :default-app-ids="detailDefaultAppIds"
       :default-app-options="defaultAppOptions"
       :preset-deletable="detailPluginPresetId !== BUILTIN_DIARY_PRESET_ID"

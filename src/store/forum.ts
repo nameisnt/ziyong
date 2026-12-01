@@ -17,6 +17,7 @@ import {
 } from '@/util/contentVersionStore';
 import { validateInplace } from '@/util/zod';
 import { captureContentCleanupSnapshot } from '@/util/contentCleanup';
+import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const forumField = 'sillytavern_phone_forum';
 
@@ -107,7 +108,7 @@ export const useForumStore = defineStore('forum', () => {
   function createThread(
     boardId: string,
     input: Pick<ForumThread, 'title' | 'author' | 'content'> &
-      Partial<Pick<ForumThread, 'favorite' | 'generationRecord' | 'generationReplay' | 'replies'>>,
+      Partial<Pick<ForumThread, 'favorite' | 'generationRecord' | 'generationReplay' | 'replies'>> & { cleanup?: ContentCleanupSnapshot },
   ) {
     const board = getBoard(boardId);
     if (!board) return null;
@@ -129,7 +130,7 @@ export const useForumStore = defineStore('forum', () => {
     };
     const version = createContentVersion<ForumThreadVersion>('forum_thread_version', {
       author: thread.author,
-      cleanup: captureContentCleanupSnapshot(),
+      cleanup: input.cleanup ?? captureContentCleanupSnapshot(),
       content: thread.content,
       generationRecord: thread.generationRecord,
       generationReplay: thread.generationReplay,
