@@ -122,3 +122,30 @@ export function normalizeGenerationResponse(rawResult: unknown): NormalizedGener
 export function mergeGenerationReasoning(...parts: string[]) {
   return [...new Set(parts.map(part => part.trim()).filter(Boolean))].join('\n\n');
 }
+
+/**
+ * 流式分块只取真正的增量文本：空 delta（例如最后的 usage 分块）返回空串，
+ * 不能回退成 JSON 诊断文本，否则分块信封会被拼进正文。
+ */
+export function normalizeGenerationStreamDelta(rawResult: unknown): NormalizedGenerationResponse {
+  if (!isRecord(rawResult)) return { content: '', reasoning: '' };
+  const firstChoice = Array.isArray(rawResult.choices) && isRecord(rawResult.choices[0]) ? rawResult.choices[0] : null;
+  const delta = isRecord(firstChoice?.delta) ? firstChoice.delta : isRecord(rawResult.delta) ? rawResult.delta : null;
+  const message = isRecord(firstChoice?.message)
+    ? firstChoice.message
+    : isRecord(rawResult.message)
+      ? rawResult.message
+      : null;
+  const records = [delta, message];
+  const contentResult = readFirstStructuredField(records, ['pipe', 'text', 'content']);
+  const providerReasoning = readFirstField(records, [
+    'reasoning_content',
+    'reasoningContent',
+    'reasoning',
+    'thinking',
+  ]);
+  return {
+    content: contentResult.content,
+    reasoning: mergeGenerationReasoning(providerReasoning, contentResult.reasoning),
+  };
+}

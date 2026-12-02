@@ -38,7 +38,7 @@ import {
   resolveGenerationRandomMacros,
 } from '@/util/pluginMacros';
 import { preparePluginPresetMacroConfig } from '@/util/pluginPresetMacros';
-import { mergeGenerationReasoning, normalizeGenerationResponse } from '@/util/generationResult';
+import { mergeGenerationReasoning, normalizeGenerationResponse, normalizeGenerationStreamDelta } from '@/util/generationResult';
 import type { GenerationReferenceItem } from '@/util/references';
 import {
   applyTextProviderSelection,
@@ -721,7 +721,7 @@ async function generateFromExternalCompatibleApi(
         throw new Error(String(message || '外部 API 流式生成失败'));
       }
 
-      const delta = normalizeGenerationResponse(data);
+      const delta = normalizeGenerationStreamDelta(data);
       if (delta.reasoning) reasoning += delta.reasoning;
       if (!delta.content) return;
       output += delta.content;

@@ -114,7 +114,7 @@ test('generation result preserves both provider reasoning and cleaned XML reason
 });
 
 test('generation service records the separated reasoning while streaming only content', () => {
-  assert.match(generationService, /normalizeGenerationResponse\(data\)/u);
+  assert.match(generationService, /normalizeGenerationStreamDelta\(data\)/u);
   assert.match(generationService, /reasoning\s*\+=\s*delta\.reasoning/u);
   assert.match(generationService, /mergeGenerationReasoning\(normalized\.reasoning, cleanedOutput\.removedContent\)/u);
   assert.match(
@@ -122,4 +122,27 @@ test('generation service records the separated reasoning while streaming only co
     /generationRecord\.reasoning = cleanSavedGenerationReasoning\(cleanedOutput\.reasoning\)/u,
   );
   assert.doesNotMatch(generationService, /typeof payload === 'string' \? payload : String\(payload \?\? ''\)/u);
+});
+
+test('stream deltas never turn empty chunk envelopes into content', () => {
+  assert.deepEqual(
+    result.normalizeGenerationStreamDelta({
+      choices: [{ delta: {}, finish_reason: 'stop' }],
+      id: 'chatcmpl-1',
+      object: 'chat.completion.chunk',
+      usage: { total_tokens: 3 },
+    }),
+    { content: '', reasoning: '' },
+  );
+  assert.deepEqual(result.normalizeGenerationStreamDelta({ choices: [{ delta: { content: '正文' } }] }), {
+    content: '正文',
+    reasoning: '',
+  });
+  assert.deepEqual(
+    result.normalizeGenerationStreamDelta({
+      choices: [{ delta: { content: [{ type: 'text', text: '分块' }] } }],
+    }),
+    { content: '分块', reasoning: '' },
+  );
+  assert.deepEqual(result.normalizeGenerationStreamDelta('普通酒馆返回'), { content: '', reasoning: '' });
 });
