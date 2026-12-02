@@ -4,6 +4,16 @@ export const RUNNING_VERSION = manifest.version;
 export const RELEASE_SEEN_FIELD = 'sillytavern_phone_last_seen_release';
 export const RELEASE_HISTORY = [
   {
+    version: '1.2.30',
+    notes: [
+      '插件预设可以单独绑定正文清理规则：用它生成的内容保存时按该预设的规则清理，阅读时还能逐条开关。',
+      '修复流式生成偶尔把最后一个分块信息的 JSON 拼进正文的问题。',
+      'App 图标改为无损 WebP，体积更小、清晰度和透明边缘不变。',
+      'App 图标从 192px 缩到 144px，安装包进一步减小。',
+      '修复首页未读红点被 App 图标遮住的问题。',
+    ],
+  },
+  {
     version: '1.2.29',
     notes: [
       '阅读器的多条候选回复改用共享版本导航，红字标出酒馆会继续写的那一版',
