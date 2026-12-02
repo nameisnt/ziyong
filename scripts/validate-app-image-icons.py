@@ -1,4 +1,4 @@
-"""校验九套 App 图片图标：文件集一致、192x192、无损 WebP、透明角、覆盖率与绿幕残留。
+"""校验九套 App 图片图标：文件集一致、144x144、无损 WebP、透明角、覆盖率与绿幕残留。
 
 用法：python scripts/validate-app-image-icons.py [图标根目录]
 需要 Pillow。
@@ -32,26 +32,26 @@ def main() -> int:
             name = os.path.basename(path)
             with Image.open(path) as image:
                 rgba = image.convert('RGBA')
-                if rgba.size != (192, 192):
-                    errors.append(f'{paper}/{name} 不是 192x192：{rgba.size}')
+                if rgba.size != (144, 144):
+                    errors.append(f'{paper}/{name} 不是 144x144：{rgba.size}')
                     continue
                 if not path.lower().endswith('.webp'):
                     errors.append(f'{paper}/{name} 不是 WebP')
-                for x, y in ((0, 0), (191, 0), (0, 191), (191, 191)):
+                for x, y in ((0, 0), (143, 0), (0, 143), (143, 143)):
                     if rgba.getpixel((x, y))[3] > 5:
                         errors.append(f'{paper}/{name} 有非透明角')
                         break
                 pixels = rgba.load()
                 foreground = 0
                 green_residue = 0
-                for y in range(192):
-                    for x in range(192):
+                for y in range(144):
+                    for x in range(144):
                         r, g, b, alpha = pixels[x, y]
                         if alpha > 20:
                             foreground += 1
                         if alpha > 100 and g > 140 and g - r > 50 and g - b > 50:
                             green_residue += 1
-                coverage = foreground / (192 * 192)
+                coverage = foreground / (144 * 144)
                 if coverage < 0.08 or coverage > 0.9:
                     errors.append(f'{paper}/{name} 前景覆盖率异常：{coverage:.3f}')
                 if green_residue:

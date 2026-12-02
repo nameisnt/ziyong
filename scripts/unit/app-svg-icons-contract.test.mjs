@@ -20,7 +20,7 @@ test('resource bundle maps modern and illustrated assets to their matching paper
   assert.match(mapping, /graphite: bundleModernDark,/);
   for (const name of ['ink', 'crayon', 'parchment', 'modern', 'modern-dark']) {
     const webp = await readFile(new URL(`../../src/assets/resource-bundle-icons/${name}.webp`, import.meta.url));
-    assert.deepEqual(webpSize(webp), { format: 'VP8L', width: 192, height: 192 });
+    assert.deepEqual(webpSize(webp), { format: 'VP8L', width: 144, height: 144 });
   }
 });
 const appIcon = await readFile(new URL('../../src/components/AppIcon.vue', import.meta.url), 'utf8');
@@ -140,7 +140,7 @@ test('custom assets and icon overrides keep priority over built-in App identity 
   assert.match(appIcon, /props\.icon !== props\.defaultIcon/u);
 });
 
-test('paper image identities use lossless 192px WebPs with SVG fallback', async () => {
+test('paper image identities use lossless 144px WebPs with SVG fallback', async () => {
   const papers = ['a4', 'graphite', 'parchment', 'velvet', 'xuan', 'cypress', 'sky', 'ocean', 'cardstock'];
 
   assert.match(identityImageSource, /import\.meta\.glob\('\.\.\/assets\/app-icons\/\*\*\/\*\.webp'/u);
@@ -155,7 +155,7 @@ test('paper image identities use lossless 192px WebPs with SVG fallback', async 
       const webp = await readFile(new URL(`../../src/assets/app-icons/${paper}/${appId}.webp`, import.meta.url));
       assert.deepEqual(
         webpSize(webp),
-        { format: 'VP8L', width: 192, height: 192 },
+        { format: 'VP8L', width: 144, height: 144 },
         `${paper}/${appId}: lossless WebP dimensions`,
       );
     }
