@@ -356,10 +356,10 @@ Awesome。用户上传图标始终具有最高优先级。提示词 App 目录�
 理由：首页、Dock、分组管理和主题预览需要使用同一入口和 App 语义；独立图片才能稳定表达水墨、羽毛笔古旧画和蜡笔画的材质差异，SVG 回退则允许图片资源按功能分批补齐。工作台等普通 App 入口也走该链路。
 
 影响：批量源图经 `scripts/process-app-icon-batch.ps1` 去底、裁切和统一尺寸，派生主题资源由
-`scripts/generate-theme-image-variants.ps1` 生成，`scripts/validate-app-image-icons.ps1`
+`scripts/generate-theme-image-variants.ps1` 生成，`scripts/validate-app-image-icons.py`
 校验九套图片文件集、透明角、主体覆盖率和绿幕残留；`scripts/generate-modern-app-icons.mjs`
 负责现代 A4 母版，`scripts/generate-theme-image-variants.ps1`
-负责夜间和彩纸派生；新增注册 App 时必须同时补齐 SVG 身份和各纸张图片。
+负责夜间和彩纸派生并转成无损 WebP；新增注册 App 时必须同时补齐 SVG 身份和各纸张图片。
 
 ## ADR-042 思维链在生成记录建立时自动清理
 

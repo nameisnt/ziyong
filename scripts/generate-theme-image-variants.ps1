@@ -167,3 +167,13 @@ foreach ($paper in $paperVariants) {
 }
 
 Write-Host "Generated $($variants.Count) App image variants and $($paperVariants.Count) paper textures."
+
+$python = Get-Command python -ErrorAction SilentlyContinue
+if ($null -eq $python) {
+  $python = Get-Command py -ErrorAction SilentlyContinue
+}
+if ($null -eq $python) {
+  throw 'Converting the generated PNG icons to lossless WebP needs Python with Pillow.'
+}
+& $python.Source (Join-Path $PSScriptRoot 'convert-app-icons-webp.py')
+if ($LASTEXITCODE -ne 0) { throw 'Lossless WebP icon conversion failed.' }

@@ -19,10 +19,8 @@ test('resource bundle maps modern and illustrated assets to their matching paper
   assert.match(mapping, /a4: bundleModern,/);
   assert.match(mapping, /graphite: bundleModernDark,/);
   for (const name of ['ink', 'crayon', 'parchment', 'modern', 'modern-dark']) {
-    const png = await readFile(new URL(`../../src/assets/resource-bundle-icons/${name}.png`, import.meta.url));
-    assert.equal(png.readUInt32BE(16), 192);
-    assert.equal(png.readUInt32BE(20), 192);
-    assert.equal(png[25], 6);
+    const webp = await readFile(new URL(`../../src/assets/resource-bundle-icons/${name}.webp`, import.meta.url));
+    assert.deepEqual(webpSize(webp), { format: 'VP8L', width: 192, height: 192 });
   }
 });
 const appIcon = await readFile(new URL('../../src/components/AppIcon.vue', import.meta.url), 'utf8');
@@ -39,6 +37,16 @@ const identityCompiled = transpileModule(identitySource, {
   compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 },
 }).outputText;
 const identityLibrary = await import(`data:text/javascript;base64,${Buffer.from(identityCompiled).toString('base64')}`);
+
+function webpSize(buffer) {
+  assert.equal(buffer.toString('latin1', 0, 4), 'RIFF');
+  assert.equal(buffer.toString('latin1', 8, 12), 'WEBP');
+  const format = buffer.toString('latin1', 12, 16);
+  assert.equal(format, 'VP8L');
+  assert.equal(buffer[20], 0x2f);
+  const bits = buffer.readUInt32LE(21);
+  return { format, width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+}
 
 const expectedIdentityIds = [
   'app-builder',
@@ -132,10 +140,10 @@ test('custom assets and icon overrides keep priority over built-in App identity 
   assert.match(appIcon, /props\.icon !== props\.defaultIcon/u);
 });
 
-test('paper image identities use transparent 192px PNGs with SVG fallback', async () => {
+test('paper image identities use lossless 192px WebPs with SVG fallback', async () => {
   const papers = ['a4', 'graphite', 'parchment', 'velvet', 'xuan', 'cypress', 'sky', 'ocean', 'cardstock'];
 
-  assert.match(identityImageSource, /import\.meta\.glob\('\.\.\/assets\/app-icons\/\*\*\/\*\.png'/u);
+  assert.match(identityImageSource, /import\.meta\.glob\('\.\.\/assets\/app-icons\/\*\*\/\*\.webp'/u);
   assert.match(appIcon, /getAppIdentityImageIcon/u);
   assert.match(appIcon, /pc-app-identity-image/u);
   assert.doesNotMatch(appIcon, /paper\.value === 'a4'/u);
@@ -144,10 +152,12 @@ test('paper image identities use transparent 192px PNGs with SVG fallback', asyn
 
   for (const paper of papers) {
     for (const appId of expectedIdentityIds) {
-      const png = await readFile(new URL(`../../src/assets/app-icons/${paper}/${appId}.png`, import.meta.url));
-      assert.equal(png.readUInt32BE(16), 192, `${paper}/${appId}: width`);
-      assert.equal(png.readUInt32BE(20), 192, `${paper}/${appId}: height`);
-      assert.equal(png[25], 6, `${paper}/${appId}: RGBA color type`);
+      const webp = await readFile(new URL(`../../src/assets/app-icons/${paper}/${appId}.webp`, import.meta.url));
+      assert.deepEqual(
+        webpSize(webp),
+        { format: 'VP8L', width: 192, height: 192 },
+        `${paper}/${appId}: lossless WebP dimensions`,
+      );
     }
   }
 });
