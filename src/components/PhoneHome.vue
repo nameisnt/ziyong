@@ -1156,6 +1156,7 @@ onBeforeUnmount(resetHomeInteractionState);
 }
 .pc-app-count-badge {
   position: absolute;
+  z-index: 3;
   top: -7px;
   right: -10px;
   display: grid;

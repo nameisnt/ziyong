@@ -140,6 +140,11 @@
   box-shadow: none;
 }
 
+/* 未读红点贴在图标的右上角外侧，不能被子图标的圆角裁切。 */
+.pc-phone-root .pc-app-icon-material:has(> .pc-app-count-badge) {
+  overflow: visible;
+}
+
 .pc-phone-root
   :is(.pc-home :is(.pc-app-tile, .pc-dock-tile) .pc-app-icon-material, .pc-app-prompt-icon)
   > .pc-app-identity-image {
