@@ -171,9 +171,20 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
   let intervalId: ReturnType<typeof window.setInterval> | null = null;
   let initialTimer: ReturnType<typeof window.setTimeout> | null = null;
   let idleHandle: IdleTaskHandle | null = null;
-  let activeGenerationCount = 0;
+  let nativeGenerationBusy = false;
   let generationEventStops: Array<{ stop: () => void }> = [];
   let lastSnapshotReferences: Map<string, unknown> | null = null;
+
+  async function syncNativeGenerationBusy() {
+    try {
+      const path = '/script.js';
+      const native = (await import(/* @vite-ignore */ path)) as { isGenerating?: () => boolean };
+      nativeGenerationBusy = Boolean(native.isGenerating?.());
+    } catch {
+      nativeGenerationBusy = false;
+    }
+    return nativeGenerationBusy;
+  }
 
   const snapshots = computed(() =>
     [...settings.value.snapshots].sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
@@ -195,7 +206,8 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
   }
 
   function generationIsActive() {
-    return activeGenerationCount > 0 || generationTasks.hasRunningTasks;
+    if (nativeGenerationBusy) void syncNativeGenerationBusy();
+    return nativeGenerationBusy || generationTasks.hasRunningTasks;
   }
 
   function persistIndex() {
@@ -391,13 +403,21 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
   function startAutoSnapshots() {
     if (intervalId !== null) return;
     void initialize();
+    void syncNativeGenerationBusy();
 
     generationEventStops = [
-      onTavernEvent('GENERATION_STARTED', () => {
-        activeGenerationCount += 1;
+      onTavernEvent('GENERATION_STARTED', (_type?: unknown, _options?: unknown, dryRun?: unknown) => {
+        if (dryRun) return;
+        void syncNativeGenerationBusy();
       }),
       onTavernEvent('GENERATION_ENDED', () => {
-        activeGenerationCount = Math.max(0, activeGenerationCount - 1);
+        void syncNativeGenerationBusy();
+      }),
+      onTavernEvent('GENERATION_STOPPED', () => {
+        void syncNativeGenerationBusy();
+      }),
+      onTavernEvent('CHAT_CHANGED', () => {
+        void syncNativeGenerationBusy();
       }),
     ];
 
@@ -445,7 +465,7 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
     initialTimer = null;
     intervalId = null;
     idleHandle = null;
-    activeGenerationCount = 0;
+    nativeGenerationBusy = false;
     generationEventStops.forEach(stop => stop.stop());
     generationEventStops = [];
   }

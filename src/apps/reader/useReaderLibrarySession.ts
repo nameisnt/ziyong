@@ -46,13 +46,21 @@ export function useReaderLibrarySession(options: {
   });
   const currentChatId = computed(() => normalizeChatArchiveId(currentScope.value.chatId));
 
-  async function loadOwners(force = false) {
+  async function loadOwners(force = false, refreshOptions?: { refreshTavernCharacters?: boolean }) {
     if (owners.value.length && !force) return owners.value;
     const loadSerial = ++ownerLoadSerial;
     loadingOwners.value = true;
     error.value = '';
     try {
-      await options.getCharacters();
+      const existingRecords = options.getCharacterRecords();
+      const recordsEmpty = !Array.isArray(existingRecords) || existingRecords.length === 0;
+      const shouldRefreshTavernCharacters =
+        refreshOptions?.refreshTavernCharacters === false ? recordsEmpty : force || recordsEmpty;
+      // 角色列表在酒馆启动时已经加载过：首次进书库或切聊天刷新时直接复用内存角色表，
+      // 仅在用户主动点刷新或列表为空时再拉全量角色卡。
+      if (shouldRefreshTavernCharacters) {
+        await options.getCharacters();
+      }
       const records = options.getCharacterRecords();
       const nextOwners = (Array.isArray(records) ? records : []).map(createOwner);
       if (loadSerial !== ownerLoadSerial) return owners.value;

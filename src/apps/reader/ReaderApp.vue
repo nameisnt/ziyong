@@ -733,6 +733,12 @@ watch(
     void refreshReaderLibraryRoute();
   },
 );
+watch(
+  () => phone.dataRefreshVersion,
+  () => {
+    void refreshReaderLibraryRoute();
+  },
+);
 
 onScopeDispose(() => {
   stopChatChanged.stop();
@@ -741,7 +747,7 @@ onScopeDispose(() => {
 
 async function refreshReaderLibraryRoute() {
   resetReaderBooks();
-  await loadReaderOwners(true);
+  await loadReaderOwners(true, { refreshTavernCharacters: false });
   if (route.value.appId !== 'reader' || route.value.page !== 'shelf') return;
   const characterId = Number(route.value.params?.characterId);
   const owner = readerOwners.value.find(item => item.characterId === characterId);

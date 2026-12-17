@@ -18,11 +18,17 @@ let chatScopedRevision = 0;
 export function getChatScopedRevision() {
   return chatScopedRevision;
 }
+export function bumpChatScopedRevision() {
+  chatScopedRevision += 1;
+  return chatScopedRevision;
+}
 
 export function flushChatScopedDomains() {
   liveScopedDomains.forEach(domain => domain.flush());
 }
 export function reloadChatScopedDomains() {
+  // 即使当前尚未打开任何作用域 App（liveScopedDomains 为空），也必须推进版本号让档案缓存失效。
+  bumpChatScopedRevision();
   liveScopedDomains.forEach(domain => domain.reload());
 }
 

@@ -102,7 +102,7 @@ export async function deleteArchivedChat(
   try {
     const native = await nativeChats();
     const current = areChatScopeKeysEquivalent(chat.scopeKey, getCurrentChatScopeKey());
-    if (current && (native.isGenerating() || useGenerationTaskStore().activeTasks.length)) {
+    if (current && (native.isGenerating() || useGenerationTaskStore().runningTasks.length)) {
       throw new Error('当前聊天正在生成，不能删除');
     }
     if (!(await listOwnedChats(owner)).includes(chat.key)) throw new Error('聊天文件已不存在或已改名，请刷新');

@@ -22,6 +22,7 @@ async function loadChatScopeRename() {
       /import \{[\s\S]*?\} from '@\/store\/chatScoped';/,
       `const buildChatScopeKey = (kind, ownerId, chatId) => \
         \`${'${kind}'}:${'${ownerId}'}:chat:${'${chatId}'}\`;
+       const bumpChatScopedRevision = () => 0;
        const getCurrentChatScopeKey = () => globalThis.__chatScopeCurrentScope;
        const getCurrentOwnerAliases = () => ['visual'];
        const normalizeChatScopeId = value => String(value).replace(/\\.jsonl$/, '');

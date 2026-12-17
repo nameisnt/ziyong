@@ -94,6 +94,7 @@ export interface PhonePromptOptions extends PhoneConfirmOptions {
 
 export const usePhoneStore = defineStore('phone', () => {
   const isOpen = ref(false);
+  const dataRefreshVersion = ref(0);
   const stack = ref<PhoneRoute[]>([{ appId: 'home', page: 'home', title: '功能性阅读器' }]);
   const currentTavernScopeKey = ref(getCurrentChatScopeKey());
   const viewingScopeKey = ref(currentTavernScopeKey.value);
@@ -622,18 +623,33 @@ export const usePhoneStore = defineStore('phone', () => {
   }
 
   let chatChangedSyncTimer: number | null = null;
+  let chatChangedGoHomeSuppressDepth = 0;
+  async function runWithoutChatChangedGoHome<T>(action: () => Promise<T>): Promise<T> {
+    chatChangedGoHomeSuppressDepth += 1;
+    try {
+      return await action();
+    } finally {
+      chatChangedGoHomeSuppressDepth = Math.max(0, chatChangedGoHomeSuppressDepth - 1);
+    }
+  }
   const stopChatChanged = onTavernEvent('CHAT_CHANGED', () => {
     if (chatChangedSyncTimer !== null) window.clearTimeout(chatChangedSyncTimer);
     chatChangedSyncTimer = window.setTimeout(() => {
       chatChangedSyncTimer = null;
       void syncCurrentTavernScope(true, true);
     }, 0);
-    void goHome({ skipConfirm: true });
+    if (chatChangedGoHomeSuppressDepth === 0) {
+      void goHome({ skipConfirm: true });
+    }
   });
   onScopeDispose(() => {
     if (chatChangedSyncTimer !== null) window.clearTimeout(chatChangedSyncTimer);
     stopChatChanged.stop();
   });
+
+  function markPhoneDataRefreshed() {
+    dataRefreshVersion.value += 1;
+  }
 
   return {
     canGoBack,
@@ -645,12 +661,14 @@ export const usePhoneStore = defineStore('phone', () => {
     currentRoute,
     currentTitle,
     currentTavernScopeKey,
+    dataRefreshVersion,
     dismissNotice,
     getTavernJumpTarget,
     goBack,
     goHome,
     isViewingCurrentChat,
     isOpen,
+    markPhoneDataRefreshed,
     noticeError,
     noticeInfo,
     noticeSuccess,
@@ -669,6 +687,7 @@ export const usePhoneStore = defineStore('phone', () => {
     replaceRoute,
     resetPhoneState,
     returnToCurrentScope,
+    runWithoutChatChangedGoHome,
     setViewingScope,
     syncCurrentTavernScope,
     stack,

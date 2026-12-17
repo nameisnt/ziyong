@@ -8,14 +8,14 @@ const source = await readFile(new URL('../../src/apps/archive/chatDeletion.ts', 
 const ast = createSourceFile('deletion.ts', source, ScriptTarget.Latest, true);
 const extracted = ast.statements.filter(node => ['stripChatScopes', 'deleteArchivedChat'].includes(node.name?.getText(ast))).map(node => node.getText(ast).replace(/^export /u, ''));
 const code = transpileModule(extracted.join('\n'), { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
-function fixture({ fail = false, busy = false, current = false, cleanupFail = false } = {}) {
+function fixture({ fail = false, busy = false, runningTasks = [], activeTasks = [], current = false, cleanupFail = false } = {}) {
   let exists = true;
   const calls = [];
   const native = { isGenerating: () => busy, async deleteCharacterChatByName() { calls.push('delete'); if (!fail) exists = false; }, async replaceCurrentChat() { calls.push('switch'); } };
   const { stripChatScopes, deleteArchivedChat } = runInNewContext(`${code}\n({stripChatScopes, deleteArchivedChat})`, {
     klona: structuredClone, nativeChats: async () => native,
     areChatScopeKeysEquivalent: () => current, getCurrentChatScopeKey: () => 'scope',
-    useGenerationTaskStore: () => ({ activeTasks: [] }), listOwnedChats: async () => exists ? ['chat'] : [],
+    useGenerationTaskStore: () => ({ activeTasks, runningTasks }), listOwnedChats: async () => exists ? ['chat'] : [],
     characters: [{ avatar: 'test.png' }],
     cleanupContent() { calls.push('content'); if(cleanupFail) throw Error('cleanup test'); },
     async deleteChatFloorBackup() { calls.push('backup'); },
@@ -34,6 +34,15 @@ test('native failure does not clean plugin data', async () => {
 });
 test('current generation prevents deletion', async () => {
   const f=fixture({busy:true,current:true}); assert.equal((await f.run({content:true,backup:true})).deleted,false); assert.deepEqual(f.calls,[]);
+});
+test('running plugin task prevents deleting current chat, but paused/interrupted tasks do not', async () => {
+  const running = fixture({ runningTasks: [{ id: 't1', status: 'running' }], current: true });
+  assert.equal((await running.run({ content: false, backup: false })).deleted, false);
+  assert.deepEqual(running.calls, []);
+
+  const pausedOnly = fixture({ activeTasks: [{ id: 't2', status: 'interrupted' }], runningTasks: [], current: true });
+  assert.equal((await pausedOnly.run({ content: false, backup: false })).deleted, true);
+  assert.deepEqual(pausedOnly.calls, ['delete', 'switch']);
 });
 test('current chat switches before cleanup', async () => {
   const f=fixture({current:true}); await f.run({content:true,backup:true}); assert.deepEqual(f.calls,['delete','switch','content','backup']);

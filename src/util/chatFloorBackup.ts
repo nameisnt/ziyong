@@ -11,6 +11,18 @@ const STORE_NAME = 'backups';
 const BODY_STORE_NAME = 'backupBodies';
 const FILE_KIND = 'tavern-phone-chat-floor-backup';
 
+// 任何一次楼层备份写入、删除、整库替换或手动刷新都会递增版本号，供档案列表缓存失效。
+let chatFloorBackupRevision = 0;
+
+export function getChatFloorBackupRevision() {
+  return chatFloorBackupRevision;
+}
+
+export function bumpChatFloorBackupRevision() {
+  chatFloorBackupRevision += 1;
+  return chatFloorBackupRevision;
+}
+
 const JsonRecordSchema = z.record(z.string(), z.unknown()).default({});
 
 export const ChatFloorBackupMessageSchema = z.object({
@@ -357,6 +369,7 @@ export async function saveChatFloorBackup(backup: ChatFloorBackup) {
     indexes.put(toBackupSummary(parsed));
     bodies.put({ key: parsed.key, messages: parsed.messages });
   });
+  bumpChatFloorBackupRevision();
   return parsed;
 }
 
@@ -365,6 +378,7 @@ export async function deleteChatFloorBackup(key: string) {
     indexes.delete(key);
     bodies.delete(key);
   });
+  bumpChatFloorBackupRevision();
 }
 
 export async function replaceChatFloorBackups(backups: ChatFloorBackup[]) {
@@ -378,6 +392,7 @@ export async function replaceChatFloorBackups(backups: ChatFloorBackup[]) {
       bodies.put({ key: backup.key, messages: backup.messages });
     });
   });
+  bumpChatFloorBackupRevision();
 }
 
 export async function captureCurrentChatFloorBackup(

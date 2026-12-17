@@ -1,5 +1,5 @@
 <template>
-  <section class="pc-recovery-app">
+  <section class="pc-recovery-app" aria-label="酒馆备份管理">
     <section v-if="route.page === 'root'" class="pc-recovery-page">
       <div class="pc-directory-list">
         <button class="pc-list-row pc-recovery-category-row" type="button" @click="openChatBackups">
@@ -344,7 +344,7 @@ async function confirmDeleteBackup(summary: ChatBackupSummary, navigateWhenGroup
     await recovery.deleteBackup(summary);
     toastr.success('聊天备份已删除');
     if (navigateWhenGroupEmpty && !recovery.groups.some(group => group.id === route.value.params?.groupId)) {
-      phone.replacePage('root', '酒馆备份管理');
+      phone.replacePage('chats', '聊天备份');
     }
     return true;
   } catch (error) {
@@ -363,15 +363,29 @@ async function deleteSelectedBackups() {
     { confirmLabel: '永久删除所选', kind: 'warning', title: '批量删除聊天备份' },
   );
   if (!confirmed) return;
-  try {
-    for (const backup of selected) await recovery.deleteBackup(backup);
-    backupSelection.cancel();
-    toastr.success(`已删除 ${selected.length} 份聊天备份`);
-    if (!recovery.groups.some(group => group.id === route.value.params?.groupId)) {
-      phone.replacePage('root', '酒馆备份管理');
+  let deletedCount = 0;
+  const failed: Array<{ fileName: string; reason: string }> = [];
+  for (const backup of selected) {
+    try {
+      await recovery.deleteBackup(backup);
+      deletedCount += 1;
+    } catch (error) {
+      failed.push({
+        fileName: backup.fileName,
+        reason: error instanceof Error ? error.message : String(error),
+      });
     }
-  } catch (error) {
-    reportFailure('批量删除聊天备份', error);
+  }
+  backupSelection.cancel();
+  if (!failed.length) {
+    toastr.success(`已删除 ${deletedCount} 份聊天备份`);
+  } else if (deletedCount) {
+    toastr.warning(`已删除 ${deletedCount} 份，${failed.length} 份失败（${failed[0]?.fileName}：${failed[0]?.reason}）`);
+  } else {
+    reportFailure('批量删除聊天备份', failed[0]?.reason || '全部删除失败');
+  }
+  if (!recovery.groups.some(group => group.id === route.value.params?.groupId)) {
+    phone.replacePage('chats', '聊天备份');
   }
 }
 

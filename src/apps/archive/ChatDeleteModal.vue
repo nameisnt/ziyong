@@ -81,19 +81,22 @@ async function execute() {
       Number(areChatScopeKeysEquivalent(b.scopeKey, getCurrentChatScopeKey())),
   );
   try {
+    const phone = usePhoneStore();
     if (
-      !(await usePhoneStore().confirmNotice(
+      !(await phone.confirmNotice(
         `确认永久删除以下 ${ordered.length} 份聊天？\n${ordered.map(chat => chat.title).join('\n')}`,
         { title: '最后确认删除聊天', confirmLabel: '确认删除', kind: 'error' },
       ))
     )
       return;
-    for (const chat of ordered) {
-      progress.value += 1;
-      results.value.push(
-        await deleteArchivedChat(props.owner, chat, { content: removeContent.value, backup: removeBackup.value }),
-      );
-    }
+    await phone.runWithoutChatChangedGoHome(async () => {
+      for (const chat of ordered) {
+        progress.value += 1;
+        results.value.push(
+          await deleteArchivedChat(props.owner, chat, { content: removeContent.value, backup: removeBackup.value }),
+        );
+      }
+    });
     done.value = true;
     emit('finished');
   } finally {

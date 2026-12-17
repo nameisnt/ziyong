@@ -1,4 +1,4 @@
-import { areChatScopeKeysEquivalent } from '@/store/chatScoped';
+import { areChatScopeKeysEquivalent, getChatScopedRevision } from '@/store/chatScoped';
 import { usePhoneStore } from '@/store/phone';
 import { normalizeBrief, type ChatHistoryBriefItem } from '@/store/reader';
 import {
@@ -10,7 +10,11 @@ import {
   type ChatArchiveDomain,
   type ChatScopeRef,
 } from '@/util/chatArchive';
-import { listChatFloorBackupIndexes, type ChatFloorBackupSummary } from '@/util/chatFloorBackup';
+import {
+  getChatFloorBackupRevision,
+  listChatFloorBackupIndexes,
+  type ChatFloorBackupSummary,
+} from '@/util/chatFloorBackup';
 import { getOptionalGlobalFunction } from '@/util/runtime';
 import { nativeGroups } from './chatDeletion';
 // eslint-disable-next-line import-x/no-nodejs-modules
@@ -45,7 +49,7 @@ export interface ArchiveChatRow {
 
 export function useChatArchiveCatalogSession() {
   const phone = usePhoneStore();
-  const { currentRoute: route, currentTavernScopeKey } = storeToRefs(phone);
+  const { currentRoute: route, currentTavernScopeKey, dataRefreshVersion } = storeToRefs(phone);
   const activeTab = ref<'current' | 'used' | 'unused'>('current');
   const owners = ref<ArchiveOwner[]>([]);
   const chatRows = ref<ArchiveChatRow[]>([]);
@@ -63,6 +67,10 @@ export function useChatArchiveCatalogSession() {
   let characterLoadSequence = 0;
   let chatLoadSequence = 0;
   let currentChatLoadSequence = 0;
+  let loadedChatsOwnerKey = '';
+  let loadedOwnersRefreshVersion = -1;
+  let loadedOwnersScopedRevision = -1;
+  let loadedOwnersBackupRevision = -1;
 
   const activeOwner = computed(() => owners.value.find(owner => owner.key === route.value.params?.ownerKey) ?? null);
   const currentScope = computed(() => parseArchiveScopeKey(currentTavernScopeKey.value));
@@ -98,7 +106,9 @@ export function useChatArchiveCatalogSession() {
   });
 
   // 声明必须早于下面的 immediate watch：打开档案时它会立刻触发，晚声明会踩 TDZ。
-  let floorBackupsPromise: Promise<ChatFloorBackupSummary[]> | null = null;
+  let floorBackupsInFlight: Promise<ChatFloorBackupSummary[]> | null = null;
+  let floorBackupsInFlightRevision = -1;
+  let floorBackupsLoadedRevision = -1;
 
   watch(
     () => route.value,
@@ -123,7 +133,7 @@ export function useChatArchiveCatalogSession() {
   );
 
   watch(
-    [activeTab, currentOwner],
+    [activeTab, currentOwner, () => currentScope.value.chatId],
     ([tab, owner]) => {
       if (tab === 'current' && owner) void loadCurrentOwnerChats(true);
       else if (!owner) currentOwnerChatRows.value = [];
@@ -131,17 +141,30 @@ export function useChatArchiveCatalogSession() {
     { immediate: true },
   );
 
-  async function loadCharacters(force = false) {
-    if (owners.value.length && !force) return;
+  watch(dataRefreshVersion, () => {
+    loadedChatsOwnerKey = '';
+    floorBackupsLoadedRevision = -1;
+    if (route.value.appId !== 'archive') return;
+    void refreshActiveArchiveView(true);
+  });
+
+  async function loadCharacters(force = false, options?: { refreshTavernCharacters?: boolean }) {
+    const stale =
+      loadedOwnersRefreshVersion !== dataRefreshVersion.value ||
+      loadedOwnersScopedRevision !== getChatScopedRevision() ||
+      loadedOwnersBackupRevision !== getChatFloorBackupRevision();
+    if (owners.value.length && !force && !stale) return;
     const requestSequence = ++characterLoadSequence;
     loadingCharacters.value = true;
     error.value = '';
     try {
+      const charactersEmpty = !Array.isArray(characters) || characters.length === 0;
+      const shouldRefreshTavernCharacters =
+        options?.refreshTavernCharacters === false ? charactersEmpty : force || charactersEmpty;
       // 角色列表在酒馆启动时已经加载过：只在用户主动刷新或列表为空时才重新拉取，
-      // 否则每次进入档案都会重新下载整份角色卡（本机实测 9 MB 级别）。
-      const characterRefresh =
-        force || !Array.isArray(characters) || characters.length === 0 ? getCharacters() : Promise.resolve();
-      const [, loadedBackups] = await Promise.all([characterRefresh, loadFloorBackupsSafe()]);
+      // 否则每次进入档案都会重新下载整份角色卡（本机实测 9 MB 级别），且删聊天后拉取可能把刚建的新聊天名覆盖回旧值。
+      const characterRefresh = shouldRefreshTavernCharacters ? getCharacters() : Promise.resolve();
+      const [, loadedBackups] = await Promise.all([characterRefresh, loadFloorBackupsSafe(force || stale)]);
       if (requestSequence !== characterLoadSequence) return;
       floorBackups.value = loadedBackups;
       const usedScopes = getUsedChatArchiveScopes();
@@ -193,6 +216,9 @@ export function useChatArchiveCatalogSession() {
       });
       if (requestSequence === characterLoadSequence) {
         owners.value = [...characterOwners, ...orphanOwners, ...backupOnlyOwners];
+        loadedOwnersRefreshVersion = dataRefreshVersion.value;
+        loadedOwnersScopedRevision = getChatScopedRevision();
+        loadedOwnersBackupRevision = getChatFloorBackupRevision();
       }
     } catch (caughtError) {
       if (requestSequence === characterLoadSequence) {
@@ -204,18 +230,33 @@ export function useChatArchiveCatalogSession() {
   }
 
   async function loadFloorBackupsSafe(force = false) {
-    if (!force && floorBackupsPromise) return floorBackupsPromise;
-    floorBackupsPromise = listChatFloorBackupIndexes()
+    const currentRevision = getChatFloorBackupRevision();
+    if (!force && floorBackupsLoadedRevision === currentRevision) return floorBackups.value;
+    if (!force && floorBackupsInFlight && floorBackupsInFlightRevision === currentRevision) {
+      return floorBackupsInFlight;
+    }
+    const requestedRevision = currentRevision;
+    const promise = listChatFloorBackupIndexes()
       .then(backups => {
         floorBackupError.value = '';
+        floorBackups.value = backups;
+        if (getChatFloorBackupRevision() === requestedRevision) {
+          floorBackupsLoadedRevision = requestedRevision;
+        }
         return backups;
       })
       .catch(caughtError => {
         floorBackupError.value = caughtError instanceof Error ? caughtError.message : '无法读取浏览器本地备份库';
-        floorBackupsPromise = null;
         return [];
+      })
+      .finally(() => {
+        if (floorBackupsInFlight === promise) {
+          floorBackupsInFlight = null;
+        }
       });
-    return floorBackupsPromise;
+    floorBackupsInFlight = promise;
+    floorBackupsInFlightRevision = requestedRevision;
+    return promise;
   }
 
   function groupUsedScopesByOwner(scopes: ChatScopeRef[]) {
@@ -377,18 +418,20 @@ export function useChatArchiveCatalogSession() {
     selectedChat.value = null;
     selectedDomains.value = [];
     chatRows.value = [];
+    loadedChatsOwnerKey = '';
     phone.pushPage('chats', owner.name, { ownerKey: owner.key });
   }
 
   async function loadChatsForActiveOwner(force = false) {
     const owner = activeOwner.value;
     if (!owner) return;
-    if (chatRows.value.length && !force && route.value.params?.ownerKey === owner.key) return;
+    const backupStale = floorBackupsLoadedRevision !== getChatFloorBackupRevision();
+    if (chatRows.value.length && !force && !backupStale && loadedChatsOwnerKey === owner.key) return;
     const requestSequence = ++chatLoadSequence;
     loadingChats.value = true;
     error.value = '';
     try {
-      const rows = await buildChatRowsForOwner(owner);
+      const rows = await buildChatRowsForOwner(owner, force || backupStale);
       if (
         requestSequence !== chatLoadSequence ||
         route.value.appId !== 'archive' ||
@@ -396,6 +439,7 @@ export function useChatArchiveCatalogSession() {
       )
         return;
       chatRows.value = rows;
+      loadedChatsOwnerKey = owner.key;
     } catch (caughtError) {
       if (requestSequence === chatLoadSequence) {
         error.value = caughtError instanceof Error ? caughtError.message : '读取聊天列表失败';
@@ -411,13 +455,14 @@ export function useChatArchiveCatalogSession() {
       currentOwnerChatRows.value = [];
       return;
     }
-    if (currentOwnerChatRows.value.length && !force) return;
+    const backupStale = floorBackupsLoadedRevision !== getChatFloorBackupRevision();
+    if (currentOwnerChatRows.value.length && !force && !backupStale) return;
     const requestSequence = ++currentChatLoadSequence;
     const ownerKey = owner.key;
     loadingCurrentChats.value = true;
     error.value = '';
     try {
-      const rows = await buildChatRowsForOwner(owner);
+      const rows = await buildChatRowsForOwner(owner, force || backupStale);
       if (requestSequence !== currentChatLoadSequence || currentOwner.value?.key !== ownerKey) return;
       currentOwnerChatRows.value = rows;
     } catch (caughtError) {
@@ -430,7 +475,7 @@ export function useChatArchiveCatalogSession() {
     }
   }
 
-  async function buildChatRowsForOwner(owner: ArchiveOwner) {
+  async function buildChatRowsForOwner(owner: ArchiveOwner, forceFloorBackups = false) {
     const [briefs, loadedBackups] = await Promise.all([
       owner.kind === 'group'
         ? nativeGroups().then(module =>
@@ -441,7 +486,7 @@ export function useChatArchiveCatalogSession() {
         : owner.characterId === null
           ? Promise.resolve([])
           : getPastCharacterChats(owner.characterId),
-      loadFloorBackupsSafe(),
+      loadFloorBackupsSafe(forceFloorBackups),
     ]);
     floorBackups.value = loadedBackups;
     owner.backupChatIds = new Set(
@@ -549,9 +594,30 @@ export function useChatArchiveCatalogSession() {
   async function refreshSelectedChatRow() {
     const chatKey = selectedChat.value?.key ?? route.value.params?.chatKey;
     await loadChatsForActiveOwner(true);
+    if (activeOwner.value && currentOwner.value && activeOwner.value.key === currentOwner.value.key) {
+      currentOwnerChatRows.value = chatRows.value;
+    }
     const next = chatRows.value.find(chat => chat.key === chatKey) ?? null;
     selectedChat.value = next;
     selectedDomains.value = next?.domains ?? [];
+  }
+
+  async function refreshActiveArchiveView(force = false) {
+    const needsRefresh =
+      force ||
+      loadedOwnersRefreshVersion !== dataRefreshVersion.value ||
+      loadedOwnersScopedRevision !== getChatScopedRevision() ||
+      loadedOwnersBackupRevision !== getChatFloorBackupRevision();
+    if (!needsRefresh) return;
+    await loadCharacters(true, { refreshTavernCharacters: false });
+    if (activeTab.value === 'current' && currentOwner.value) {
+      await loadCurrentOwnerChats(true);
+    }
+    if (route.value.page === 'chats' && activeOwner.value) {
+      await loadChatsForActiveOwner(true);
+    } else if ((route.value.page === 'detail' || route.value.page === 'floor-backup') && activeOwner.value) {
+      await refreshSelectedChatRow();
+    }
   }
 
   return {
@@ -581,6 +647,7 @@ export function useChatArchiveCatalogSession() {
     openOwner,
     ownerQuery,
     owners,
+    refreshActiveArchiveView,
     refreshSelectedChatRow,
     selectedChat,
     selectedDomains,

@@ -852,6 +852,11 @@ export const useChatRecoveryStore = defineStore('chat-recovery', () => {
     status.value = 'ready';
   }
 
+  function invalidate() {
+    if (loading.value || managementBusy.value) return;
+    if (status.value === 'ready') status.value = 'idle';
+  }
+
   return {
     activeBackup,
     backups,
@@ -881,6 +886,7 @@ export const useChatRecoveryStore = defineStore('chat-recovery', () => {
     importActiveBackup,
     importResult,
     importing,
+    invalidate,
     loading,
     managementBusy,
     makeSettingsSnapshot,

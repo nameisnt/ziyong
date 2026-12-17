@@ -883,6 +883,19 @@ let chatChangeRevision = 0;
 const backgroundGenerationIds = new Set<string>();
 const anonymousGenerationKinds: boolean[] = [];
 
+function isDryRunGenerationEvent(eventArgs: unknown[]) {
+  if (eventArgs[2] === true) return true;
+  const visited = new Set<object>();
+  const inspect = (value: unknown, depth: number): boolean => {
+    if (!value || typeof value !== 'object' || depth > 3 || visited.has(value)) return false;
+    visited.add(value);
+    return Object.entries(value as Record<string, unknown>).some(
+      ([key, nested]) => ((key === 'dryRun' || key === 'dry_run') && nested === true) || inspect(nested, depth + 1),
+    );
+  };
+  return eventArgs.some(value => inspect(value, 0));
+}
+
 function isQuietGenerationEvent(eventArgs: unknown[]) {
   const quietKeys = new Set(['dryRun', 'dry_run', 'for_ui', 'quiet', 'shouldSilence', 'should_silence']);
   const visited = new Set<object>();
@@ -908,6 +921,9 @@ export function installWorkbenchAutoRunner() {
   };
 
   const handleGenerationStarted = (...eventArgs: unknown[]) => {
+    // 酒馆的 dryRun 预演只发 GENERATION_STARTED、不发 GENERATION_ENDED，不能压入匿名队列，
+    // 否则残留的 true 会把后续正常聊天的自动触发永久堵死。
+    if (isDryRunGenerationEvent(eventArgs)) return;
     const isBackground =
       hasActivePhoneGeneration() || isPhoneGenerationEvent(...eventArgs) || isQuietGenerationEvent(eventArgs);
     const generationId = getGenerationIdFromEventArgs(...eventArgs);
@@ -948,6 +964,7 @@ export function installWorkbenchAutoRunner() {
     scheduleRun();
   };
   const handleChatChanged = () => {
+    anonymousGenerationKinds.length = 0;
     const revision = ++chatChangeRevision;
     if (autoRunnerTimer) window.clearTimeout(autoRunnerTimer);
     autoRunnerTimer = window.setTimeout(() => {

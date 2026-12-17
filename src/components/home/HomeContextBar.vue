@@ -32,8 +32,10 @@
 
 <script setup lang="ts">
 import ActionMenu from '@/components/ActionMenu.vue';
+import { useChatRecoveryStore } from '@/apps/recovery/store';
 import { getRegisteredPhoneBackupRehydrateHandlers } from '@/core/appRegistry';
 import { useBaguStore } from '@/store/bagu';
+import { bumpChatScopedRevision } from '@/store/chatScoped';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { usePhoneStore } from '@/store/phone';
 import { usePromptStore } from '@/store/prompts';
@@ -41,6 +43,7 @@ import { useReaderStore } from '@/store/reader';
 import { useRecoveryStore } from '@/store/recovery';
 import { useSettingsStore } from '@/store/settings';
 import { useStatsStore } from '@/store/stats';
+import { bumpChatFloorBackupRevision } from '@/util/chatFloorBackup';
 import { jumpToTavernChat } from '@/util/tavernNavigation';
 import { storeToRefs } from 'pinia';
 import { reportFailure } from '@/util/feedback';
@@ -52,6 +55,7 @@ const emit = defineEmits<{
 }>();
 
 const bagu = useBaguStore();
+const chatRecovery = useChatRecoveryStore();
 const generationTasks = useGenerationTaskStore();
 const phone = usePhoneStore();
 const prompts = usePromptStore();
@@ -102,6 +106,10 @@ async function refreshPhoneData() {
     generationTasks.rehydrateFromSettings();
     getRegisteredPhoneBackupRehydrateHandlers().forEach(handler => handler());
     stats.refresh();
+    bumpChatScopedRevision();
+    bumpChatFloorBackupRevision();
+    chatRecovery.invalidate();
+    phone.markPhoneDataRefreshed();
     await nextTick();
     emit('refreshed');
     phone.noticeSuccess('插件数据已刷新');

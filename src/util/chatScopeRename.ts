@@ -4,6 +4,7 @@ import {
 } from '@/core/appRegistry';
 import {
   buildChatScopeKey,
+  bumpChatScopedRevision,
   getCurrentChatScopeKey,
   getCurrentOwnerAliases,
   normalizeChatScopeId,
@@ -182,6 +183,7 @@ export function migratePhoneChatScopes(
 
   getRegisteredPhoneAppScopeRenameHandlers().forEach(handler => handler(normalizedSources, targetScopeKey));
   if (replacements) {
+    bumpChatScopedRevision();
     void saveSettingsDebounced();
     rehydratePhoneStores();
   }
