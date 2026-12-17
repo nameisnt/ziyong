@@ -88,9 +88,12 @@
               </div>
               <textarea
                 v-model="chapterDraft.typePrompt"
+                v-autogrow
                 class="pc-area compact"
+                data-autogrow="true"
                 :disabled="generationState.running"
                 :placeholder="t`本次生成使用的番外类型提示词`"
+                @input="syncTextareaAutoHeight($event.target as HTMLTextAreaElement)"
               ></textarea>
             </div>
             <div v-if="showCustomTypeField" class="pc-section-head">
@@ -123,6 +126,7 @@ import GenerationPanel from '@/components/GenerationPanel.vue';
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
 import TheaterTypeGroupField from '@/components/prompts/TheaterTypeGroupField.vue';
 import type { ExtraChapterGenerationIntent, ExtraChapterGenerationMode } from '@/core/extrasGeneration';
+import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';

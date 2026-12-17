@@ -48,23 +48,27 @@
           </article>
         </div>
         <textarea
+          ref="requirementEl"
           :value="userRequirement"
           class="pc-area pc-area-multiline"
+          data-autogrow="true"
           :disabled="controlsDisabled"
           :placeholder="requirementPlaceholder"
-          @input="emit('update:userRequirement', ($event.target as HTMLTextAreaElement).value)"
+          @input="handleRequirementInput"
         ></textarea>
       </div>
     </slot>
 
     <details class="pc-generation-advanced">
       <summary>
-        <span class="pc-generation-advanced-title">
-          <i class="fa-solid fa-sliders"></i>
-          {{ t`生成设置` }}
-        </span>
-        <small>{{ advancedSummary }}</small>
-        <i class="fa-solid fa-chevron-down pc-generation-advanced-chevron"></i>
+        <div class="pc-generation-advanced-head">
+          <span class="pc-generation-advanced-title">
+            <i class="fa-solid fa-sliders"></i>
+            {{ t`生成设置` }}
+          </span>
+          <i class="fa-solid fa-chevron-down pc-generation-advanced-chevron"></i>
+        </div>
+        <small class="pc-generation-advanced-summary">{{ advancedSummary }}</small>
       </summary>
       <div class="pc-generation-advanced-body">
         <GenerationProviderFields
@@ -134,20 +138,20 @@
           @update:single-message-id="emit('update:singleMessageId', $event)"
         />
 
-        <ReferencePicker
-          :model-value="references"
-          :disabled="controlsDisabled"
-          :floor-label="referenceFloorLabel"
-          @update:model-value="emit('update:references', $event)"
-        />
-
         <slot name="after-references" :disabled="controlsDisabled"></slot>
+
+        <TavernPromptCapture v-if="showPromptCapture && capture" :capture="capture" :reset-key="captureResetKey" />
       </div>
     </details>
 
-    <slot name="after-requirement"></slot>
+    <ReferencePicker
+      :model-value="references"
+      :disabled="controlsDisabled"
+      :floor-label="referenceFloorLabel"
+      @update:model-value="emit('update:references', $event)"
+    />
 
-    <TavernPromptCapture v-if="showPromptCapture && capture" :capture="capture" :reset-key="captureResetKey" />
+    <slot name="after-requirement"></slot>
 
     <div v-if="error" class="pc-status-card danger">
       <strong>{{ errorTitle }}</strong>
@@ -198,6 +202,7 @@ import { usePromptStore } from '@/store/prompts';
 import { useSettingsStore } from '@/store/settings';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import { buildReferenceFloorLabel } from '@/util/generationSource';
+import { syncTextareaAutoHeight } from '@/util/autogrowTextarea';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
 import { getLastMessageIdSafe, onTavernEvent } from '@/util/runtime';
@@ -296,10 +301,29 @@ const sourceModeLabel = computed(() => {
   return '最新楼层';
 });
 const lastMessageId = ref(getLastMessageIdSafe());
+const requirementEl = ref<HTMLTextAreaElement | null>(null);
 function refreshLastMessageId() {
   lastMessageId.value = getLastMessageIdSafe();
 }
-onMounted(refreshLastMessageId);
+function syncRequirementHeight() {
+  syncTextareaAutoHeight(requirementEl.value);
+}
+function handleRequirementInput(event: Event) {
+  const target = event.target as HTMLTextAreaElement;
+  emit('update:userRequirement', target.value);
+  syncTextareaAutoHeight(target);
+}
+onMounted(() => {
+  refreshLastMessageId();
+  syncRequirementHeight();
+});
+watch(
+  () => props.userRequirement,
+  async () => {
+    await nextTick();
+    syncRequirementHeight();
+  },
+);
 const stopMessageEvents = [
   onTavernEvent('CHAT_CHANGED', refreshLastMessageId),
   onTavernEvent('MESSAGE_SENT', refreshLastMessageId),
@@ -329,13 +353,12 @@ const advancedSummary = computed(() => {
     : presetSelection || '当前预设';
   const charName = charReplacement.value.trim();
   const userName = userReplacement.value.trim();
-  const aliasSummary = charName || userName ? `称呼：${charName || '默认'} / ${userName || '默认'}` : '称呼：默认';
+  const aliasSummary = charName || userName ? `称呼：${charName || '默认'} / ${userName || '默认'}` : '';
   return [
-    aliasSummary,
     connection,
     ...(props.showPresetSelector ? [presetName] : []),
     sourceModeLabel.value,
-    `${props.references.length} 项引用`,
+    ...(aliasSummary ? [aliasSummary] : []),
   ].join(' · ');
 });
 
@@ -429,7 +452,7 @@ function quickPhraseLabel(text: string) {
 .pc-raw-output {
   min-width: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .pc-raw-output {
@@ -547,18 +570,17 @@ function quickPhraseLabel(text: string) {
 }
 
 .pc-generation-advanced {
-  margin-top: 14px;
+  margin-top: 12px;
   border-top: 1px solid var(--pc-border);
   border-bottom: 1px solid var(--pc-border);
 }
 
 .pc-generation-advanced summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 8px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 44px;
+  padding: 9px 2px;
   color: var(--pc-text);
   cursor: pointer;
   list-style: none;
@@ -566,6 +588,13 @@ function quickPhraseLabel(text: string) {
 
 .pc-generation-advanced summary::-webkit-details-marker {
   display: none;
+}
+
+.pc-generation-advanced-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .pc-generation-advanced-title {
@@ -576,18 +605,21 @@ function quickPhraseLabel(text: string) {
   white-space: nowrap;
 }
 
-.pc-generation-advanced summary small {
+.pc-generation-advanced-summary {
   min-width: 0;
-  overflow: hidden;
   color: var(--pc-muted);
   font-size: 12px;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .pc-generation-advanced-chevron {
   color: var(--pc-muted);
+  font-size: 12px;
   transition: transform 0.18s ease;
 }
 
@@ -618,9 +650,15 @@ function quickPhraseLabel(text: string) {
 }
 
 .pc-generation-actions {
+  position: sticky;
+  bottom: -4px;
+  z-index: 4;
   display: flex;
   flex-wrap: nowrap;
-  margin-top: 16px;
+  margin-top: 14px;
+  padding: 10px 0 8px;
+  border-top: 1px solid color-mix(in srgb, var(--pc-border) 72%, transparent 28%);
+  background: var(--pc-bg);
   justify-content: flex-end;
 }
 

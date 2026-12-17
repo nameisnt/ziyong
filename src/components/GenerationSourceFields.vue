@@ -55,8 +55,10 @@
     <div v-else-if="mode === 'range'" class="pc-number-field">
       <label class="pc-field-label">{{ t`自定义范围` }}</label>
       <textarea
+        ref="rangeEl"
         :value="rangeText"
         class="pc-area pc-area-multiline"
+        data-autogrow="true"
         :disabled="disabled"
         :placeholder="t`例如：12-20, 24, 30-32`"
         @input="onRangeTextInput"
@@ -68,6 +70,7 @@
 
 <script setup lang="ts">
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
+import { syncTextareaAutoHeight } from '@/util/autogrowTextarea';
 import { describeGenerationMvu, findGenerationMvuSnapshot, type MvuMessage } from '@/util/generationMvu';
 import { buildSourceSelection } from '@/util/generationSource';
 import { getChatMessagesSafe, getSillyTavernContext, onTavernEvent } from '@/util/runtime';
@@ -161,8 +164,22 @@ function onSingleMessageIdInput(event: Event) {
   emit('update:singleMessageId', normalizeNumber((event.target as HTMLInputElement).value, props.singleMessageId));
 }
 
+const rangeEl = ref<HTMLTextAreaElement | null>(null);
+
+watch(
+  [() => props.mode, () => props.rangeText],
+  async ([mode]) => {
+    if (mode !== 'range') return;
+    await nextTick();
+    syncTextareaAutoHeight(rangeEl.value, { minHeight: 68, maxHeight: 168 });
+  },
+  { immediate: true },
+);
+
 function onRangeTextInput(event: Event) {
-  emit('update:rangeText', (event.target as HTMLTextAreaElement).value);
+  const target = event.target as HTMLTextAreaElement;
+  emit('update:rangeText', target.value);
+  syncTextareaAutoHeight(target, { minHeight: 68, maxHeight: 168 });
 }
 </script>
 

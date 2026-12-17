@@ -422,6 +422,7 @@
 
 .pc-phone-root .pc-icon-btn,
 .pc-phone-root .pc-top-btn {
+  position: relative;
   flex: 0 0 auto;
   border: 0;
   border-radius: var(--pc-control-radius);
@@ -432,6 +433,41 @@
     color 0.16s ease,
     opacity 0.16s ease,
     transform 0.16s ease;
+}
+
+.pc-phone-root .pc-soft-btn,
+.pc-phone-root .pc-primary-btn {
+  position: relative;
+}
+
+.pc-phone-root .pc-icon-btn::after,
+.pc-phone-root .pc-top-btn:not(.ghost)::after {
+  position: absolute;
+  inset: -6px -3px;
+  content: '';
+}
+
+.pc-phone-root .pc-soft-btn::after,
+.pc-phone-root .pc-primary-btn::after {
+  position: absolute;
+  inset: -4px 0;
+  content: '';
+}
+
+.pc-phone-root :is(.pc-icon-btn, .pc-top-btn, .pc-soft-btn, .pc-primary-btn):disabled::after {
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .pc-phone-root .pc-icon-btn::after,
+  .pc-phone-root .pc-top-btn:not(.ghost)::after {
+    inset: -6px -4px;
+  }
+
+  .pc-phone-root .pc-soft-btn::after,
+  .pc-phone-root .pc-primary-btn::after {
+    inset: -5px 0;
+  }
 }
 
 .pc-phone-root .pc-icon-btn {
@@ -676,6 +712,14 @@
 
 .pc-phone-root .pc-area.pc-area-multiline {
   min-height: 120px;
+}
+
+.pc-phone-root .pc-area[data-autogrow='true'],
+.pc-phone-root .pc-area.compact[data-autogrow='true'],
+.pc-phone-root .pc-area.pc-area-multiline[data-autogrow='true'] {
+  min-height: 68px;
+  max-height: 196px;
+  resize: none;
 }
 
 .pc-phone-root .pc-area.pc-area-preview {

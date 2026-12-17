@@ -42,10 +42,12 @@
         />
         <textarea
           v-model="draft.boardTypePrompt"
+          v-autogrow
           class="pc-area pc-area-multiline"
+          data-autogrow="true"
           :disabled="generationState.running"
           :placeholder="t`板块类型提示词（可编辑）`"
-          @input="draft.boardTypeId = customBoardTypeId"
+          @input="handleBoardTypePromptInput"
         ></textarea>
         <div class="pc-segment pc-forum-name-mode" :aria-label="t`板块命名方式`">
           <button
@@ -90,6 +92,7 @@
 <script setup lang="ts">
 import GenerationFormPage from '@/components/GenerationFormPage.vue';
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
+import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
@@ -109,7 +112,12 @@ const draft = defineModel<{
 const references = defineModel<GenerationReferenceItem[]>('references', { required: true });
 const sourceMode = defineModel<SummaryGenerationSourceMode>('sourceMode', { required: true });
 
-defineProps<{
+function handleBoardTypePromptInput(event: Event) {
+  draft.value.boardTypeId = props.customBoardTypeId;
+  syncTextareaAutoHeight(event.target as HTMLTextAreaElement);
+}
+
+const props = defineProps<{
   boardOptions: Array<{ group?: string; label: string; value: string }>;
   boardTypeOptions: Array<{ group?: string; label: string; value: string }>;
   capture: () => Promise<CapturedTavernPromptPreview>;

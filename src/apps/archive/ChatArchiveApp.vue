@@ -67,6 +67,61 @@
             <strong>{{ currentOwner.name }}</strong>
             <small>{{ currentChatRow.title }}</small>
           </span>
+          <div class="pc-archive-card-tools">
+            <button
+              class="pc-icon-btn"
+              type="button"
+              :disabled="loadingCharacters"
+              :title="loadingCharacters ? t`刷新中…` : t`刷新角色`"
+              :aria-label="loadingCharacters ? t`刷新中…` : t`刷新角色`"
+              @click="loadCharacters(true)"
+            >
+              <i :class="['fa-solid fa-rotate-right', { spinning: loadingCharacters }]"></i>
+            </button>
+            <div class="pc-archive-more-wrap">
+              <button
+                class="pc-icon-btn"
+                type="button"
+                :title="t`更多备份操作`"
+                :aria-label="t`更多备份操作`"
+                :aria-expanded="openBackupMenu === 'current'"
+                @click.stop="toggleBackupMenu('current')"
+              >
+                <i class="fa-solid fa-ellipsis"></i>
+              </button>
+              <div v-if="openBackupMenu === 'current'" class="pc-archive-more-menu" role="menu">
+                <button
+                  class="pc-archive-more-item"
+                  type="button"
+                  role="menuitem"
+                  :disabled="!currentFloorBackup"
+                  @click="runBackupMenuAction(exportCurrentFloorBackup)"
+                >
+                  <i class="fa-solid fa-file-export"></i>
+                  <span>{{ t`导出备份` }}</span>
+                </button>
+                <button
+                  class="pc-archive-more-item"
+                  type="button"
+                  role="menuitem"
+                  @click="runBackupMenuAction(() => currentFloorBackupInputEl?.click())"
+                >
+                  <i class="fa-solid fa-file-import"></i>
+                  <span>{{ t`导入备份` }}</span>
+                </button>
+                <button
+                  class="pc-archive-more-item"
+                  type="button"
+                  role="menuitem"
+                  :disabled="!currentFloorBackup || restoringFloorBackup"
+                  @click="runBackupMenuAction(restoreCurrentFloorBackup)"
+                >
+                  <i class="fa-solid fa-clone"></i>
+                  <span>{{ restoringFloorBackup ? t`插入中…` : t`插入空聊天` }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         <div :class="['pc-section-card pc-current-backup-status', { danger: currentBackupIsLonger }]">
           <strong>{{
@@ -93,20 +148,6 @@
           <button class="pc-soft-btn" type="button" :disabled="!currentFloorBackup" @click="openCurrentFloorBackup">
             {{ t`阅读备份` }}
           </button>
-          <button class="pc-soft-btn" type="button" :disabled="!currentFloorBackup" @click="exportCurrentFloorBackup">
-            {{ t`导出备份` }}
-          </button>
-          <button class="pc-soft-btn" type="button" @click="currentFloorBackupInputEl?.click()">
-            {{ t`导入备份` }}
-          </button>
-          <button
-            class="pc-soft-btn"
-            type="button"
-            :disabled="!currentFloorBackup || restoringFloorBackup"
-            @click="restoreCurrentFloorBackup"
-          >
-            {{ restoringFloorBackup ? t`插入中…` : t`插入空聊天` }}
-          </button>
           <button
             class="pc-soft-btn"
             type="button"
@@ -122,10 +163,6 @@
             @click="requestChatDeletion([currentChatRow], currentOwner)"
           >
             <i class="fa-solid fa-trash"></i>删除聊天
-          </button>
-          <button class="pc-soft-btn" type="button" :disabled="loadingCharacters" @click="loadCharacters(true)">
-            <i :class="['fa-solid fa-rotate-right', { spinning: loadingCharacters }]"></i>
-            {{ loadingCharacters ? t`刷新中…` : t`刷新角色` }}
           </button>
         </div>
         <input
@@ -268,18 +305,53 @@
             <strong>{{ t`聊天楼层备份` }}</strong>
             <small>{{ floorBackupSummary }}</small>
           </div>
-          <i class="fa-solid fa-shield-halved"></i>
+          <div class="pc-archive-card-tools">
+            <div class="pc-archive-more-wrap">
+              <button
+                class="pc-icon-btn"
+                type="button"
+                :title="t`更多备份操作`"
+                :aria-label="t`更多备份操作`"
+                :aria-expanded="openBackupMenu === 'detail'"
+                @click.stop="toggleBackupMenu('detail')"
+              >
+                <i class="fa-solid fa-ellipsis"></i>
+              </button>
+              <div v-if="openBackupMenu === 'detail'" class="pc-archive-more-menu" role="menu">
+                <button
+                  class="pc-archive-more-item"
+                  type="button"
+                  role="menuitem"
+                  :disabled="!selectedFloorBackup"
+                  @click="runBackupMenuAction(exportSelectedFloorBackup)"
+                >
+                  <i class="fa-solid fa-file-export"></i>
+                  <span>{{ t`导出备份` }}</span>
+                </button>
+                <button
+                  class="pc-archive-more-item"
+                  type="button"
+                  role="menuitem"
+                  @click="runBackupMenuAction(() => floorBackupInputEl?.click())"
+                >
+                  <i class="fa-solid fa-file-import"></i>
+                  <span>{{ t`导入备份` }}</span>
+                </button>
+                <button
+                  class="pc-archive-more-item danger"
+                  type="button"
+                  role="menuitem"
+                  :disabled="!selectedFloorBackup"
+                  @click="runBackupMenuAction(deleteSelectedFloorBackup)"
+                >
+                  <i class="fa-solid fa-trash-can"></i>
+                  <span>{{ t`删除备份` }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="pc-archive-backup-actions">
-          <button class="pc-soft-btn" type="button" :disabled="!selectedFloorBackup" @click="openFloorBackup">
-            {{ t`阅读备份` }}
-          </button>
-          <button class="pc-soft-btn" type="button" :disabled="!selectedFloorBackup" @click="exportSelectedFloorBackup">
-            {{ t`导出备份` }}
-          </button>
-          <button class="pc-soft-btn" type="button" @click="floorBackupInputEl?.click()">
-            {{ t`导入备份` }}
-          </button>
           <button
             class="pc-primary-btn"
             type="button"
@@ -288,11 +360,11 @@
           >
             {{ savingFloorBackup ? t`保存中…` : t`立即备份` }}
           </button>
+          <button class="pc-soft-btn" type="button" :disabled="!selectedFloorBackup" @click="openFloorBackup">
+            {{ t`阅读备份` }}
+          </button>
           <button class="pc-soft-btn" type="button" :disabled="!canRenameSelectedChat" @click="renameSelectedChat">
             {{ t`聊天改名` }}
-          </button>
-          <button class="pc-soft-btn" type="button" :disabled="!selectedFloorBackup" @click="deleteSelectedFloorBackup">
-            {{ t`删除备份` }}
           </button>
           <button
             class="pc-soft-btn danger"
@@ -449,6 +521,7 @@ const {
   openChatForOwner,
   openOwner,
   ownerQuery,
+  refreshActiveArchiveView,
   refreshSelectedChatRow,
   selectedChat,
   selectedDomains,
@@ -467,22 +540,39 @@ function loadMoreOwners() {
   ownerRenderLimit.value += OWNER_PAGE_SIZE;
 }
 const renamingChat = ref(false);
-const deletionGenerationBusy = computed(() => nativeGenerationBusy.value || generationTasks.activeTasks.length > 0);
+const deletionGenerationBusy = computed(() => nativeGenerationBusy.value || generationTasks.runningTasks.length > 0);
 const generationListeners = [
-  onTavernEvent('GENERATION_STARTED', () => {
-    nativeGenerationBusy.value = true;
+  onTavernEvent('GENERATION_STARTED', (_type?: unknown, _options?: unknown, dryRun?: unknown) => {
+    if (dryRun) return;
+    // 酒馆在 dryRun 组装提示词或被斜杠命令提前中止时也会触发 GENERATION_STARTED 且不会发结束事件，
+    // 直接核对酒馆真实 isGenerating() 状态，避免把当前聊天的删除按钮误锁成灰色。
+    void syncNativeGenerationBusy();
   }),
   onTavernEvent('GENERATION_ENDED', () => {
-    nativeGenerationBusy.value = false;
+    void syncNativeGenerationBusy();
   }),
   onTavernEvent('GENERATION_STOPPED', () => {
-    nativeGenerationBusy.value = false;
+    void syncNativeGenerationBusy();
+  }),
+  onTavernEvent('CHAT_CHANGED', () => {
+    void syncNativeGenerationBusy();
   }),
 ];
+function syncNativeGenerationBusy() {
+  return nativeChatIsGenerating()
+    .then(value => {
+      nativeGenerationBusy.value = value;
+    })
+    .catch(() => {
+      nativeGenerationBusy.value = false;
+    });
+}
 onMounted(() => {
-  void nativeChatIsGenerating().then(value => {
-    nativeGenerationBusy.value = value;
-  });
+  void syncNativeGenerationBusy();
+});
+onActivated(() => {
+  void syncNativeGenerationBusy();
+  void refreshActiveArchiveView();
 });
 onBeforeUnmount(() => generationListeners.forEach(listener => listener.stop()));
 const selectableChatIds = computed(() =>
@@ -504,15 +594,69 @@ function requestChatDeletion(chats: ArchiveChatRow[], owner: ArchiveOwner | null
 async function afterChatDeletion() {
   chatSelection.cancel();
   await phone.syncCurrentTavernScope();
-  await loadCharacters(true);
+  await loadCharacters(true, { refreshTavernCharacters: false });
+  if (currentOwner.value) await loadCurrentOwnerChats(true);
   await refreshSelectedChatRow();
-  if (route.value.page === 'detail' && !selectedChat.value && activeOwner.value) {
-    phone.replacePage('chats', activeOwner.value.name, { ownerKey: activeOwner.value.key });
+  void syncNativeGenerationBusy();
+  if (route.value.page === 'detail' && !selectedChat.value) {
+    if (activeOwner.value) {
+      phone.replacePage('chats', activeOwner.value.name, { ownerKey: activeOwner.value.key });
+    } else {
+      phone.replacePage('root', '聊天档案');
+    }
+  }
+  if (route.value.appId !== 'archive') {
+    deleteRequest.value = null;
   }
 }
 const migratingChat = ref(false);
 const restoringFloorBackup = ref(false);
 const savingFloorBackup = ref(false);
+const openBackupMenu = ref<'current' | 'detail' | ''>('');
+
+function toggleBackupMenu(menu: 'current' | 'detail') {
+  openBackupMenu.value = openBackupMenu.value === menu ? '' : menu;
+}
+
+function closeBackupMenu() {
+  openBackupMenu.value = '';
+}
+
+function runBackupMenuAction(action: () => unknown) {
+  closeBackupMenu();
+  void action();
+}
+
+function handleArchiveOutsidePointerDown(event: PointerEvent) {
+  if (!openBackupMenu.value) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('.pc-archive-more-wrap')) return;
+  closeBackupMenu();
+}
+
+function handleArchiveMenuKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !openBackupMenu.value) return;
+  event.preventDefault();
+  closeBackupMenu();
+}
+
+function handleArchiveMenuPhoneBack(event: Event) {
+  if (!openBackupMenu.value) return;
+  event.preventDefault();
+  closeBackupMenu();
+}
+
+onMounted(() => {
+  window.addEventListener('pointerdown', handleArchiveOutsidePointerDown);
+  window.addEventListener('keydown', handleArchiveMenuKeydown);
+  window.addEventListener('phone-before-back', handleArchiveMenuPhoneBack);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', handleArchiveOutsidePointerDown);
+  window.removeEventListener('keydown', handleArchiveMenuKeydown);
+  window.removeEventListener('phone-before-back', handleArchiveMenuPhoneBack);
+});
+watch([() => route.value.page, activeTab], closeBackupMenu);
 const floorBackupInputEl = ref<HTMLInputElement | null>(null);
 const currentFloorBackupInputEl = ref<HTMLInputElement | null>(null);
 const currentFloorBackup = computed(() => currentChatRow.value?.floorBackup ?? null);
@@ -634,6 +778,7 @@ async function saveCurrentFloorBackup() {
     const result = await captureCurrentFloorBackupWithConfirmation();
     if (!result) return;
     await refreshSelectedChatRow();
+    await loadCharacters(true, { refreshTavernCharacters: false });
     toastr.success(result.status === 'unchanged' ? '楼层备份已经是最新内容' : '已保存当前聊天楼层备份');
   } catch (caughtError) {
     reportFailure('保存聊天楼层备份', caughtError);
@@ -648,7 +793,8 @@ async function saveCurrentFloorBackupFromRoot() {
   try {
     const result = await captureCurrentFloorBackupWithConfirmation();
     if (!result) return;
-    await loadCharacters(true);
+    await loadCharacters(true, { refreshTavernCharacters: false });
+    if (currentOwner.value) await loadCurrentOwnerChats(true);
     toastr.success(result.status === 'unchanged' ? '楼层备份已经是最新内容' : '已保存当前聊天楼层备份');
   } catch (caughtError) {
     reportFailure('保存聊天楼层备份', caughtError);
@@ -724,6 +870,7 @@ async function onFloorBackupSelected(event: Event) {
   try {
     if (!(await importFloorBackupFor(file, owner, chat))) return;
     await refreshSelectedChatRow();
+    await loadCharacters(true, { refreshTavernCharacters: false });
     toastr.success('已导入到本地备份库，尚未写入聊天');
   } catch (caughtError) {
     reportFailure('导入聊天楼层备份', caughtError);
@@ -739,7 +886,8 @@ async function onCurrentFloorBackupSelected(event: Event) {
   if (!file || !owner || !chat) return;
   try {
     if (!(await importFloorBackupFor(file, owner, chat))) return;
-    await loadCharacters(true);
+    await loadCharacters(true, { refreshTavernCharacters: false });
+    if (currentOwner.value) await loadCurrentOwnerChats(true);
     toastr.success('已导入到当前聊天的本地备份位置，尚未写入真实楼层');
   } catch (caughtError) {
     reportFailure('导入聊天楼层备份', caughtError);
@@ -799,6 +947,14 @@ async function deleteSelectedFloorBackup() {
   try {
     await deleteChatFloorBackup(backup.key);
     await refreshSelectedChatRow();
+    await loadCharacters(true, { refreshTavernCharacters: false });
+    if (route.value.page === 'detail' && !selectedChat.value) {
+      if (activeOwner.value) {
+        phone.replacePage('chats', activeOwner.value.name, { ownerKey: activeOwner.value.key });
+      } else {
+        phone.replacePage('root', '聊天档案');
+      }
+    }
     toastr.success('已删除本地楼层备份');
   } catch (caughtError) {
     reportFailure('删除本地楼层备份', caughtError);
@@ -834,7 +990,7 @@ async function renameChat(owner: ArchiveOwner, chat: ArchiveChatRow) {
       oldName: chat.key,
     });
     if (chat.isCurrent) await phone.syncCurrentTavernScope(true);
-    await loadFloorBackupsSafe().then(backups => (floorBackups.value = backups));
+    await loadFloorBackupsSafe(true).then(backups => (floorBackups.value = backups));
     owner.usedChatIds.delete(normalizeChatArchiveId(chat.key));
     owner.usedChatIds.add(normalizeChatArchiveId(renamedName));
     await loadChatsForActiveOwner(true);
@@ -1059,6 +1215,72 @@ async function migrateSelectedChatToCurrent() {
   min-width: 0;
 }
 
+.pc-current-chat-heading > .pc-owner-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pc-archive-card-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.pc-archive-more-wrap {
+  position: relative;
+}
+
+.pc-archive-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 148px;
+  padding: 5px;
+  border: 1px solid var(--pc-border);
+  border-radius: min(var(--pc-control-radius), 10px);
+  background: var(--pc-bg);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--pc-text) 16%, transparent 84%);
+}
+
+.pc-archive-more-item {
+  /* ui-reuse-allow: overflow menu item resets native button chrome inside floating menu. */
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pc-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pc-archive-more-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pc-surface-strong) 84%, transparent 16%);
+}
+
+.pc-archive-more-item.danger {
+  color: var(--pc-danger);
+}
+
+.pc-archive-more-item:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
 .pc-owner-row {
   grid-template-columns: 40px minmax(0, 1fr) 18px;
   min-height: 56px;
@@ -1167,13 +1389,13 @@ async function migrateSelectedChatToCurrent() {
   color: var(--pc-muted);
 }
 
-.pc-floor-backup-card .pc-domain-head > i {
-  color: var(--pc-theme-accent);
+.pc-floor-backup-card .pc-domain-head {
+  align-items: center;
 }
 
 .pc-archive-backup-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 

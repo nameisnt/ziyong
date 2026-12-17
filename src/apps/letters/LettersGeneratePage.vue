@@ -45,10 +45,12 @@
         <span class="pc-field-label">自定义类型提示词</span>
         <textarea
           v-model="formatPrompt"
+          v-autogrow
           class="pc-area"
-          rows="3"
+          data-autogrow="true"
           :disabled="running"
           placeholder="说明这种书信的结构、口吻和格式"
+          @input="syncTextareaAutoHeight($event.target as HTMLTextAreaElement)"
         ></textarea>
       </label>
 
@@ -69,6 +71,7 @@
 <script setup lang="ts">
 import GenerationFormPage from '@/components/GenerationFormPage.vue';
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
+import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
 import type { LetterFormat } from '@/type/letter';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
