@@ -9,6 +9,7 @@ import {
   getCurrentOwnerAliases,
   normalizeChatScopeId,
   parseChatScopeKey,
+  renameCachedChatScopeKeys,
 } from '@/store/chatScoped';
 import { getOptionalGlobalValue } from '@/util/runtime';
 import { migrateReaderRegexUsages } from '@/util/regexDisplay';
@@ -183,6 +184,7 @@ export function migratePhoneChatScopes(
 
   getRegisteredPhoneAppScopeRenameHandlers().forEach(handler => handler(normalizedSources, targetScopeKey));
   if (replacements) {
+    renameCachedChatScopeKeys(normalizedSources, targetScopeKey);
     bumpChatScopedRevision();
     void saveSettingsDebounced();
     rehydratePhoneStores();

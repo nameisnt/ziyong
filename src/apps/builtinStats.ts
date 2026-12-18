@@ -1,5 +1,5 @@
 import type { PhoneContentOverview, PhoneContentStatsContribution } from '@/core/appRegistry';
-import { readChatScopedEnvelope } from '@/store/chatScoped';
+import { getEffectiveScopeDataSync, listEnvelopeScopeKeys, readChatScopedEnvelope } from '@/store/chatScoped';
 import { diaryField } from '@/store/diary';
 import { extrasField } from '@/store/extras';
 import { forumField } from '@/store/forum';
@@ -95,17 +95,36 @@ function createContentStatsProvider<T>(definition: ContentDomainDefinition<T>) {
     let domainScopeCount = 0;
     const envelope = readChatScopedEnvelope(definition.field, currentScopeKey);
 
-    Object.entries(envelope.scopes).forEach(([scopeKey, rawScopeData]) => {
+    listEnvelopeScopeKeys(envelope).forEach(scopeKey => {
       try {
-        const scopeData = parsePrettified(definition.schema, rawScopeData);
-        const scopeContent = definition.collectScope(scopeData);
-        if (hasContentStat(scopeContent)) {
+        const rawScopeData = getEffectiveScopeDataSync(definition.field, envelope, scopeKey);
+        if (typeof rawScopeData !== 'undefined') {
+          const scopeData = parsePrettified(definition.schema, rawScopeData);
+          const scopeContent = definition.collectScope(scopeData);
+          if (hasContentStat(scopeContent)) {
+            domainScopeCount += 1;
+            scopeKeys.add(scopeKey);
+          }
+          mergeContentAccumulator(domainContent, scopeContent);
+          if (scopeKey === currentScopeKey) {
+            mergeContentAccumulator(currentContent, scopeContent);
+          }
+          return;
+        }
+        const fileEntry = envelope.scopeFiles?.[scopeKey];
+        if (fileEntry && (fileEntry.collections || fileEntry.items)) {
+          const summaryContent: ContentAccumulator = {
+            chars: 0,
+            collections: fileEntry.collections,
+            items: fileEntry.items,
+            latestUpdatedAt: fileEntry.updatedAt,
+          };
           domainScopeCount += 1;
           scopeKeys.add(scopeKey);
-        }
-        mergeContentAccumulator(domainContent, scopeContent);
-        if (scopeKey === currentScopeKey) {
-          mergeContentAccumulator(currentContent, scopeContent);
+          mergeContentAccumulator(domainContent, summaryContent);
+          if (scopeKey === currentScopeKey) {
+            mergeContentAccumulator(currentContent, summaryContent);
+          }
         }
       } catch (caughtError) {
         warnings.push(formatContentWarning(definition.label, scopeKey, caughtError));

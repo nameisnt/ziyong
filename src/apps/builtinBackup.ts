@@ -32,6 +32,7 @@ function createChatScopedBackupDomain(options: {
 }): PhoneBackupDomain {
   return {
     category: options.category,
+    field: options.field,
     key: options.key,
     exportData: currentScopeKey => readChatScopedEnvelope(options.field, currentScopeKey || getCurrentChatScopeKey()),
     importData: data => {
@@ -119,6 +120,7 @@ export function createPreviewDraftsBackupDomain(): PhoneBackupDomain {
     category: 'draft',
     exportData: currentScopeKey =>
       normalizePreviewDraftsEnvelope(readChatScopedEnvelope(previewDraftsField, currentScopeKey || getCurrentChatScopeKey())),
+    field: previewDraftsField,
     importData: data => {
       _.set(extension_settings, previewDraftsField, data);
     },

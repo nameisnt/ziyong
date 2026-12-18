@@ -46,6 +46,7 @@ export default definePhoneApp({
     },
     {
       category: 'content',
+      field: customAppChatDataField,
       key: 'custom-app-chat-data',
       exportData: currentScopeKey =>
         readChatScopedEnvelope(customAppChatDataField, currentScopeKey || getCurrentChatScopeKey()),

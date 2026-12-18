@@ -80,6 +80,13 @@ usePhoneModalLifecycle({
   cursor: default;
 }
 
+.pc-phone-notice:has(.pc-phone-notice-actions) span {
+  display: block;
+  overflow: visible;
+  white-space: pre-line;
+  -webkit-line-clamp: unset;
+}
+
 .pc-phone-notice strong,
 .pc-phone-notice span {
   min-width: 0;
@@ -141,7 +148,8 @@ usePhoneModalLifecycle({
 
 .pc-phone-notice-action {
   min-width: 0;
-  height: 30px;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 0;
   border-radius: 10px;
   background: color-mix(in srgb, var(--pc-form-control-text) 10%, var(--pc-form-control-bg) 90%);
@@ -150,6 +158,11 @@ usePhoneModalLifecycle({
   font: inherit;
   font-size: 12px;
   font-weight: 800;
+  line-height: 1.25;
+}
+
+.pc-phone-notice-action:first-child:nth-last-child(3) {
+  grid-column: 1 / -1;
 }
 
 .pc-phone-notice-action[data-role='primary'] {

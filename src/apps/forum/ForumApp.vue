@@ -436,6 +436,7 @@ const selectThreadEditorBoardType = threadEditorSession.selectBoardType;
 const submitThread = threadEditorSession.submit;
 const { removeBoard, removeBoards, removeThread } = useForumDeletionSession({
   confirmDelete: (message, confirmLabel) => phone.confirmNotice(message, { confirmLabel, kind: 'warning' }),
+  selectNoticeOption: phone.selectNoticeOption,
   getActiveBoard: () => activeBoard.value,
   getActiveThread: () => activeThread.value,
   getViewedVersionId: () => viewedForumVersionId.value,

@@ -92,6 +92,13 @@ export interface PhonePromptOptions extends PhoneConfirmOptions {
   placeholder?: string;
 }
 
+export interface PhoneSelectOptions {
+  actions: Array<{ id: string; label: string; role?: 'danger' | 'primary' | 'soft' }>;
+  dedupeKey?: string;
+  kind?: PhoneNoticeKind;
+  title?: string;
+}
+
 export const usePhoneStore = defineStore('phone', () => {
   const isOpen = ref(false);
   const dataRefreshVersion = ref(0);
@@ -110,6 +117,7 @@ export const usePhoneStore = defineStore('phone', () => {
   const noticeTimers = new Map<string, number>();
   const noticeResolvers = new Map<string, (value: boolean) => void>();
   const noticePromptResolvers = new Map<string, (value: null | string) => void>();
+  const noticeOptionResolvers = new Map<string, (value: string | null) => void>();
   const pendingConfirmKeys = new Set<string>();
 
   const currentRoute = computed<PhoneRoute>(
@@ -468,7 +476,7 @@ export const usePhoneStore = defineStore('phone', () => {
     return `phone_notice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }
 
-  function dismissNotice(noticeId: string, value = false) {
+  function dismissNotice(noticeId: string, value = false, selectedActionId: string | null = null) {
     const timer = noticeTimers.get(noticeId);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -485,6 +493,11 @@ export const usePhoneStore = defineStore('phone', () => {
       promptResolver(value ? (notice?.inputValue ?? '') : null);
       noticePromptResolvers.delete(noticeId);
     }
+    const optionResolver = noticeOptionResolvers.get(noticeId);
+    if (optionResolver) {
+      optionResolver(selectedActionId);
+      noticeOptionResolvers.delete(noticeId);
+    }
     notices.value = notices.value.filter(notice => notice.id !== noticeId);
   }
 
@@ -492,9 +505,11 @@ export const usePhoneStore = defineStore('phone', () => {
     noticeTimers.forEach(timer => window.clearTimeout(timer));
     noticeResolvers.forEach(resolve => resolve(false));
     noticePromptResolvers.forEach(resolve => resolve(null));
+    noticeOptionResolvers.forEach(resolve => resolve(null));
     noticeTimers.clear();
     noticeResolvers.clear();
     noticePromptResolvers.clear();
+    noticeOptionResolvers.clear();
     pendingConfirmKeys.clear();
     notices.value = [];
   }
@@ -554,7 +569,7 @@ export const usePhoneStore = defineStore('phone', () => {
   function chooseNoticeAction(noticeId: string, actionId: string) {
     const notice = notices.value.find(item => item.id === noticeId);
     const action = notice?.actions?.find(item => item.id === actionId);
-    dismissNotice(noticeId, action?.value ?? false);
+    dismissNotice(noticeId, action?.value ?? false, action ? action.id : null);
   }
 
   function updateNoticeInput(noticeId: string, value: string) {
@@ -620,6 +635,29 @@ export const usePhoneStore = defineStore('phone', () => {
       });
       noticePromptResolvers.set(noticeId, resolve);
     });
+  }
+
+  function selectNoticeOption(message: string, options: PhoneSelectOptions) {
+    const dedupeKey = options.dedupeKey || `${options.title || '请选择操作'}\n${message}`;
+    if (pendingConfirmKeys.has(dedupeKey)) return Promise.resolve<string | null>(null);
+    pendingConfirmKeys.add(dedupeKey);
+    const selection = new Promise<string | null>(resolve => {
+      const noticeId = showNotice({
+        actions: options.actions.map(action => ({
+          id: action.id,
+          label: action.label,
+          role: action.role ?? 'soft',
+          value: action.id !== 'cancel',
+        })),
+        kind: options.kind ?? 'warning',
+        message,
+        timeoutMs: 0,
+        title: options.title || '请选择操作',
+      });
+      noticeOptionResolvers.set(noticeId, resolve);
+    });
+    void selection.finally(() => pendingConfirmKeys.delete(dedupeKey));
+    return selection;
   }
 
   let chatChangedSyncTimer: number | null = null;
@@ -688,6 +726,7 @@ export const usePhoneStore = defineStore('phone', () => {
     resetPhoneState,
     returnToCurrentScope,
     runWithoutChatChangedGoHome,
+    selectNoticeOption,
     setViewingScope,
     syncCurrentTavernScope,
     stack,

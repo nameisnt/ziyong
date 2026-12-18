@@ -143,6 +143,7 @@ export default definePhoneApp({
   backupDomains: [
     {
       category: 'content',
+      field: worldSlotsField,
       key: 'world-slots',
       exportData: currentScopeKey =>
         readChatScopedEnvelope(worldSlotsField, currentScopeKey || getCurrentChatScopeKey()),

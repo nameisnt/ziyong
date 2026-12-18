@@ -9,6 +9,7 @@ import {
 } from '@/store/chatScoped';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { deleteChatFloorBackup } from '@/util/chatFloorBackup';
+import { deleteCachedChatScopeKeys, deleteChatScopeFile } from '@/util/chatScopedFiles';
 import { normalizeChatArchiveId } from '@/util/chatArchive';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { characters, getPastCharacterChats, saveSettingsDebounced } from '@sillytavern/script';
@@ -68,29 +69,57 @@ export function stripChatScopes(raw: unknown, keys: Set<string>) {
   const envelope = klona(raw) as {
     __chatScoped: true;
     scopes: Record<string, unknown>;
+    scopeFiles?: Record<string, { path?: string }>;
     legacyScopeMigrations?: Record<string, string>;
   };
-  for (const key of keys) delete envelope.scopes[key];
+  for (const key of keys) {
+    delete envelope.scopes[key];
+    if (envelope.scopeFiles) delete envelope.scopeFiles[key];
+  }
+  if (envelope.scopeFiles && !Object.keys(envelope.scopeFiles).length) {
+    delete envelope.scopeFiles;
+  }
   for (const [key, target] of Object.entries(envelope.legacyScopeMigrations ?? {})) {
     if (keys.has(key) || keys.has(target)) delete envelope.legacyScopeMigrations![key];
   }
   return envelope;
 }
 
+function collectRemovedScopeFilePaths(raw: unknown, keys: Set<string>): string[] {
+  if (!raw || typeof raw !== 'object' || !('scopeFiles' in raw)) return [];
+  const scopeFiles = (raw as { scopeFiles?: Record<string, { path?: string }> }).scopeFiles;
+  if (!scopeFiles || typeof scopeFiles !== 'object') return [];
+  const paths: string[] = [];
+  for (const key of keys) {
+    const path = scopeFiles[key]?.path;
+    if (typeof path === 'string' && path.trim()) paths.push(path);
+  }
+  return paths;
+}
+
 function cleanupContent(owner: ArchiveOwner, chat: ArchiveChatRow) {
   flushChatScopedDomains();
   const keys = new Set([...owner.aliases].map(alias => buildChatScopeKey(owner.kind, alias, chat.key)));
   keys.add(chat.scopeKey);
+  const removedPaths: string[] = [];
   const plans = getRegisteredPhoneBackupDomains()
     .filter(domain => domain.scope === 'chat')
-    .map(domain => ({
-      domain,
-      value: domain.schema.parse(stripChatScopes(domain.exportData(getCurrentChatScopeKey()), keys)),
-    }));
+    .map(domain => {
+      const exported = domain.exportData(getCurrentChatScopeKey());
+      removedPaths.push(...collectRemovedScopeFilePaths(exported, keys));
+      return {
+        domain,
+        value: domain.schema.parse(stripChatScopes(exported, keys)),
+      };
+    });
   plans.forEach(({ domain, value }) => domain.importData(value));
+  deleteCachedChatScopeKeys(keys);
   reloadChatScopedDomains();
   useGenerationTaskStore().rehydrateFromSettings();
   void saveSettingsDebounced();
+  if (removedPaths.length) {
+    void Promise.all(removedPaths.map(path => deleteChatScopeFile(path)));
+  }
 }
 
 export async function deleteArchivedChat(

@@ -8,6 +8,7 @@ import {
   activateContentVersion,
   appendContentVersion,
   deleteContentVersion,
+  keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
 import { createContentVersion, ensureContentVersions, resolveContentVersion } from '@/util/contentVersions';
@@ -264,6 +265,16 @@ export const useSummaryStore = defineStore('summary', () => {
     return activeVersion ? { activeVersion, entry } : null;
   }
 
+  function keepOnlyEntryVersion(bookId: string, entryId: string, versionId: string) {
+    const book = getBook(bookId);
+    const entry = getEntry(bookId, entryId);
+    if (!book || !entry) return null;
+    const kept = keepOnlyContentVersion(entry, versionId, () => applyEntryVersion(entry), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('summary', [entryId, removedId]),
+    });
+    return kept ? { activeVersion: kept.keptVersion, entry } : null;
+  }
+
   function deleteEntry(bookId: string, entryId: string) {
     const book = getBook(bookId);
     if (!book) return;
@@ -293,6 +304,7 @@ export const useSummaryStore = defineStore('summary', () => {
     createEntry,
     data,
     deleteEntryVersion,
+    keepOnlyEntryVersion,
     deleteFailedDraft,
     deleteBook,
     deleteEntry,

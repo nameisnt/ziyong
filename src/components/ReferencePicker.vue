@@ -250,7 +250,7 @@
                         <small>{{ item.sourcePath.join(' / ') }}</small>
                         <small v-if="item.unavailable" class="pc-reference-unavailable">
                           <i class="fa-solid fa-triangle-exclamation"></i>
-                          {{ t`原来源已删除，使用历史内容` }}
+                          {{ item.content.trim() ? t`原来源已删除，使用历史内容` : t`原来源已删除，本次生成不会包含此条` }}
                         </small>
                       </div>
                       <span
@@ -369,7 +369,13 @@ import {
   referencePreviewSnippet,
 } from '@/components/referencePickerHelpers';
 import { usePhoneModalLifecycle } from '@/composables/usePhoneModalLifecycle';
-import { getRegisteredPhoneAppReferenceCatalog, type PhoneReferenceTreeNode } from '@/core/appRegistry';
+import {
+  getRegisteredPhoneAppReferenceCatalog,
+  getRegisteredPhoneBackupDomains,
+  type PhoneReferenceTreeNode,
+} from '@/core/appRegistry';
+import { ensureChatDomainsLoadedForScope, getCurrentChatScopeKey } from '@/store/chatScoped';
+import { usePhoneStore } from '@/store/phone';
 import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
 import { referenceHasContent, type GenerationReferenceItem } from '@/util/references';
 import { referenceText } from '@/util/referenceText';
@@ -678,9 +684,57 @@ function toggleInlineEdit(itemId: string) {
   inlineEditingId.value = inlineEditingId.value === itemId ? '' : itemId;
 }
 
+const phone = usePhoneStore();
+
+function reconcileUnavailableSelections() {
+  if (props.insertMode || !props.modelValue.some(item => item.unavailable)) return;
+  const availableById = new Map<string, GenerationReferenceItem>();
+  collectReferenceLeaves(referenceCatalog.value.nodes).forEach(item => {
+    availableById.set(item.id, item);
+  });
+  let changed = false;
+  const next = props.modelValue.map(item => {
+    if (!item.unavailable) return item;
+    const live = availableById.get(item.id);
+    if (!live) return item;
+    changed = true;
+    return {
+      ...live,
+      sourcePath: [...live.sourcePath],
+      unavailable: false,
+    };
+  });
+  if (changed) emit('update:modelValue', next);
+}
+
+async function hydrateReferenceDomains() {
+  const fields = getRegisteredPhoneBackupDomains()
+    .filter(domain => domain.scope === 'chat' && domain.field)
+    .map(domain => domain.field!);
+  if (!fields.length) return;
+  const targetScope = phone.viewingScopeKey || getCurrentChatScopeKey();
+  const loadedAny = await ensureChatDomainsLoadedForScope(fields, targetScope);
+  if (!loadedAny) return;
+  referenceRevision.value += 1;
+  reconcileUnavailableSelections();
+  if (open.value && !expanded.value.size) {
+    const subBranchIds = rootBranches.value.flatMap(root =>
+      root.children.filter(child => child.kind === 'branch').map(child => child.id),
+    );
+    expanded.value = new Set(subBranchIds);
+  }
+}
+
 function refreshReferences() {
   referenceRevision.value += 1;
+  void hydrateReferenceDomains();
 }
+
+onMounted(() => {
+  if (props.modelValue.some(item => item.unavailable)) {
+    void hydrateReferenceDomains();
+  }
+});
 
 watch(inlineEditingItem, async item => {
   if (!item) return;

@@ -7,6 +7,6 @@ const source = await readFile(new URL('../../src/apps/builtinStats.ts', import.m
 
 test('built-in App totals include every stored chat scope', () => {
   assert.doesNotMatch(source, /isCurrentOwnerScope|getScopeOwnerPrefix/u);
-  assert.match(source, /Object\.entries\(envelope\.scopes\)\.forEach/u);
+  assert.match(source, /listEnvelopeScopeKeys\(envelope\)\.forEach/u);
   assert.match(source, /scopeKey === currentScopeKey/u);
 });

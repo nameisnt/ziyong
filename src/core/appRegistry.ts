@@ -269,6 +269,7 @@ export interface PhoneContentReceiver {
 
 export interface PhoneBackupDomain {
   category: 'configuration' | 'content' | 'draft';
+  field?: string;
   key: string;
   exportData: (currentScopeKey: string) => unknown;
   importData: (data: unknown) => void;

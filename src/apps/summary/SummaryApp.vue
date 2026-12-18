@@ -267,6 +267,7 @@ import { usePreviewDraftPersistence } from '@/util/previewDrafts';
 import { useInvalidRouteFallback } from '@/util/routeFallback';
 import { getSourceLastFloor } from '@/util/sourceFloor';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { completeFailedDraftReparse, readFailedDraftTarget } from '@/util/failedDraftReparse';
 import { resolveGenerationReplayReferences, restoreGenerationReplayDraft } from '@/util/generationReplay';
 import { resolveContentVersion } from '@/util/contentVersions';
@@ -1056,15 +1057,19 @@ async function removeEntry(bookId: string, entryId: string) {
   const entry = summary.getEntry(bookId, entryId);
   if (!entry) return;
   if (entry.versions.length > 1) {
+    const targetVersionId = viewedEntryVersionId.value || entry.activeVersionId;
     const result = await deleteContentVersionWithConfirmation({
       confirmNotice: phone.confirmNotice,
-      remove: () => summary.deleteEntryVersion(bookId, entryId, viewedEntryVersionId.value || entry.activeVersionId),
+      selectNoticeOption: phone.selectNoticeOption,
+      remove: () => summary.deleteEntryVersion(bookId, entryId, targetVersionId),
+      keepOnly: () => summary.keepOnlyEntryVersion(bookId, entryId, targetVersionId),
       entityLabel: '总结',
       note: '只会删除这个版本。',
-      versionId: viewedEntryVersionId.value || entry.activeVersionId,
+      versionId: targetVersionId,
       versions: entry.versions,
+      notifySuccess: message => toastr.success(message),
     });
-    if (result.status !== 'deleted') return;
+    if (result.status !== 'deleted' && result.status !== 'kept-only') return;
     phone.replacePage('entry', result.result.entry.title, {
       bookId,
       entryId,
@@ -1072,10 +1077,15 @@ async function removeEntry(bookId: string, entryId: string) {
     });
     return;
   }
-  const shouldDelete = await phone.confirmNotice(`要删除总结条目“${entry.title || '未命名条目'}”吗？`, {
-    confirmLabel: '删除',
-    kind: 'warning',
-  });
+  const shouldDelete = await phone.confirmNotice(
+    appendReferenceDeletionWarning(`要删除总结条目“${entry.title || '未命名条目'}”吗？`, [
+      `summary:${bookId}:entry:${entryId}`,
+    ]),
+    {
+      confirmLabel: '删除',
+      kind: 'warning',
+    },
+  );
   if (!shouldDelete) return;
   summary.deleteEntry(bookId, entryId);
   const book = summary.getBook(bookId);

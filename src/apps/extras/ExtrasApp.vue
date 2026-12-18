@@ -578,6 +578,7 @@ const { removeSummary, saveSummary: submitSummary } = useExtrasSummaryEditorSess
 });
 const { removeBook, removeChapter } = useExtrasDeletionSession({
   confirmDelete: (message, confirmLabel) => phone.confirmNotice(message, { confirmLabel, kind: 'warning' }),
+  selectNoticeOption: phone.selectNoticeOption,
   getActiveBook: () => activeBook.value,
   getActiveChapter: () => activeChapter.value,
   getViewedVersionId: () => viewedChapterVersionId.value,

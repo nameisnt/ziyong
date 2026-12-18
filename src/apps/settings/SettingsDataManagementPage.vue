@@ -6,7 +6,7 @@
           <strong>备份与恢复</strong>
           <span class="pc-context-meta">{{ currentChatLabel }}</span>
         </div>
-        <span class="pc-tag">{{ formatSize(approxBytes) }}</span>
+        <span class="pc-tag">{{ formatSize(storageBreakdown.settingsBytes + storageBreakdown.scopeFilesBytes) }}</span>
       </div>
       <div class="pc-data-table" role="table" aria-label="App 内容统计">
         <div class="pc-data-table-row head" role="row">
@@ -44,12 +44,84 @@
       />
     </section>
 
+    <section class="pc-page-section">
+      <div class="pc-row pc-row-top">
+        <div>
+          <strong>空间瘦身与清理</strong>
+          <span class="pc-context-meta">
+            独立文件 {{ storageBreakdown.scopeFileCount }} 个（{{ formatSize(storageBreakdown.scopeFilesBytes) }}） ·
+            设置索引 {{ formatSize(storageBreakdown.settingsBytes) }}
+          </span>
+        </div>
+      </div>
+
+      <button
+        v-if="storageBreakdown.inlineScopeCount > 0"
+        class="pc-soft-btn"
+        type="button"
+        :disabled="cleanupBusy"
+        @click="runLegacyInlineMigration"
+      >
+        将旧版内联数据迁移到独立文件（{{ storageBreakdown.inlineScopeCount }} 份 ·
+        {{ formatSize(storageBreakdown.inlineScopeBytes) }}）
+      </button>
+
+      <div class="pc-cleanup-group">
+        <div class="pc-cleanup-head">
+          <strong>清理思维链</strong>
+          <span class="pc-context-meta">仅删除 AI 思考过程，不影响已生成的正文</span>
+        </div>
+        <div class="pc-data-action-grid">
+          <button
+            class="pc-soft-btn"
+            type="button"
+            :disabled="cleanupBusy"
+            @click="runBulkReasoningCleanup('current')"
+          >
+            清理当前聊天
+          </button>
+          <button
+            class="pc-soft-btn"
+            type="button"
+            :disabled="cleanupBusy"
+            @click="runBulkReasoningCleanup('all')"
+          >
+            清理全部聊天
+          </button>
+        </div>
+      </div>
+
+      <div class="pc-cleanup-group">
+        <div class="pc-cleanup-head">
+          <strong>清理历史版本（仅保留当前版本）</strong>
+          <span class="pc-context-meta">保留每条内容当前正在使用的版本，删除其余旧版本</span>
+        </div>
+        <div class="pc-data-action-grid">
+          <button
+            class="pc-soft-btn"
+            type="button"
+            :disabled="cleanupBusy"
+            @click="runBulkVersionsCleanup('current')"
+          >
+            清理当前聊天
+          </button>
+          <button
+            class="pc-soft-btn"
+            type="button"
+            :disabled="cleanupBusy"
+            @click="runBulkVersionsCleanup('all')"
+          >
+            清理全部聊天
+          </button>
+        </div>
+      </div>
+    </section>
+
   </div>
 </template>
 
 <script setup lang="ts">
 import {
-  getRegisteredPhoneBackupDomains,
   getRegisteredPhoneContentStats,
   type PhoneContentStatsContribution,
 } from '@/core/appRegistry';
@@ -77,6 +149,15 @@ import {
 import { parseChatScopeKey } from '@/util/chatArchive';
 import { getOptionalGlobalValue } from '@/util/runtime';
 import { reportFailure } from '@/util/feedback';
+import {
+  executeBulkOldVersionsCleanup,
+  executeBulkReasoningCleanup,
+  getStorageBreakdown,
+  migrateAllLegacyInlineScopes,
+  scanBulkOldVersionsCleanup,
+  scanBulkReasoningCleanup,
+  type StorageCleanupScopeMode,
+} from '@/util/storageCleanup';
 
 const bagu = useBaguStore();
 const favorites = useFavoritesStore();
@@ -88,6 +169,8 @@ const recovery = useRecoveryStore();
 const settingsStore = useSettingsStore();
 const backupInputEl = ref<HTMLInputElement | null>(null);
 const backupImportMode = ref<'full' | 'scope'>('scope');
+const cleanupBusy = ref(false);
+const statsRefreshTick = ref(0);
 const currentScopeKey = computed(() => getCurrentChatScopeKey());
 
 type CurrentContentCard = PhoneContentStatsContribution & {
@@ -106,8 +189,9 @@ const currentChatLabel = computed(() => {
   const chat = scope.chatId && scope.chatId !== '__no_chat__' ? scope.chatId : '未识别到聊天文件';
   return `酒馆当前：${owner} / ${chat}`;
 });
-const contentRows = computed<CurrentContentCard[]>(() =>
-  getRegisteredPhoneContentStats(currentScopeKey.value)
+const contentRows = computed<CurrentContentCard[]>(() => {
+  void statsRefreshTick.value;
+  return getRegisteredPhoneContentStats(currentScopeKey.value)
     .map(contribution => ({
       ...contribution,
       current: contribution.current,
@@ -115,21 +199,17 @@ const contentRows = computed<CurrentContentCard[]>(() =>
       itemLabel: contribution.domain.itemLabel,
       label: contribution.domain.label,
     }))
-    .filter(item => item.current.items || item.overview.items),
-);
-const approxBytes = computed(
-  () =>
-    new Blob([
-      JSON.stringify(
-        Object.fromEntries(
-          getRegisteredPhoneBackupDomains().map(domain => [domain.key, domain.exportData(currentScopeKey.value)]),
-        ),
-      ),
-    ]).size,
-);
+    .filter(item => item.current.items || item.overview.items);
+});
+const storageBreakdown = computed(() => {
+  void statsRefreshTick.value;
+  return getStorageBreakdown(currentScopeKey.value);
+});
 
 function formatSize(bytes: number) {
-  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 function formatScopeOwner(ownerId: string) {
   if (!ownerId || ownerId === '__no_character__') return '未识别到角色卡';
@@ -147,9 +227,82 @@ async function downloadBackup() {
     reportFailure('导出完整备份', error);
   }
 }
-function downloadCurrentBackup() {
-  downloadCurrentChatPhoneBackup();
-  toastr.success('已开始导出当前聊天备份');
+async function downloadCurrentBackup() {
+  try {
+    await downloadCurrentChatPhoneBackup();
+    toastr.success('已开始导出当前聊天备份');
+  } catch (error) {
+    reportFailure('导出当前聊天备份', error);
+  }
+}
+async function runLegacyInlineMigration() {
+  if (cleanupBusy.value) return;
+  cleanupBusy.value = true;
+  try {
+    const result = await migrateAllLegacyInlineScopes();
+    statsRefreshTick.value += 1;
+    if (!result.migratedScopes) {
+      toastr.info('没有需要迁移的旧版内联数据');
+      return;
+    }
+    toastr.success(
+      `已迁移 ${result.migratedScopes} 份数据到独立文件，为 settings.json 释放约 ${formatSize(result.freedBytes)}`,
+    );
+  } catch (error) {
+    reportFailure('迁移数据到独立文件', error);
+  } finally {
+    cleanupBusy.value = false;
+  }
+}
+async function runBulkReasoningCleanup(mode: StorageCleanupScopeMode) {
+  if (cleanupBusy.value) return;
+  if (generationTasks.hasRunningTasks) return void toastr.warning('请先暂停正在运行的生成任务，再清理数据');
+  cleanupBusy.value = true;
+  try {
+    const scan = await scanBulkReasoningCleanup(mode);
+    if (!scan.count) {
+      toastr.info(mode === 'current' ? '当前聊天没有可清理的思维链' : '全部聊天中没有可清理的思维链');
+      return;
+    }
+    const scopeLabel = mode === 'current' ? '当前聊天' : `全部 ${scan.affectedScopes} 个聊天`;
+    const confirmed = await phone.confirmNotice(
+      `将删除${scopeLabel}里的 ${scan.count} 条思维链，预计可释放约 ${formatSize(scan.bytes)}。不会影响已生成的正文内容。`,
+      { confirmLabel: '确认清理', kind: 'warning', title: '清理思维链' },
+    );
+    if (!confirmed) return;
+    const result = await executeBulkReasoningCleanup(mode);
+    statsRefreshTick.value += 1;
+    toastr.success(`已清理 ${result.removedCount} 条思维链，释放约 ${formatSize(result.freedBytes)}`);
+  } catch (error) {
+    reportFailure('清理思维链', error);
+  } finally {
+    cleanupBusy.value = false;
+  }
+}
+async function runBulkVersionsCleanup(mode: StorageCleanupScopeMode) {
+  if (cleanupBusy.value) return;
+  if (generationTasks.hasRunningTasks) return void toastr.warning('请先暂停正在运行的生成任务，再清理数据');
+  cleanupBusy.value = true;
+  try {
+    const scan = await scanBulkOldVersionsCleanup(mode);
+    if (!scan.count) {
+      toastr.info(mode === 'current' ? '当前聊天没有多余的历史版本' : '全部聊天中没有多余的历史版本');
+      return;
+    }
+    const scopeLabel = mode === 'current' ? '当前聊天' : `全部 ${scan.affectedScopes} 个聊天`;
+    const confirmed = await phone.confirmNotice(
+      `将删除${scopeLabel}里 ${scan.count} 个非当前历史版本，预计可释放约 ${formatSize(scan.bytes)}。每条内容当前正在查看/使用的版本都会保留。`,
+      { confirmLabel: '确认清理', kind: 'warning', title: '仅保留当前版本' },
+    );
+    if (!confirmed) return;
+    const result = await executeBulkOldVersionsCleanup(mode);
+    statsRefreshTick.value += 1;
+    toastr.success(`已清理 ${result.removedVersions} 个旧版本，释放约 ${formatSize(result.freedBytes)}`);
+  } catch (error) {
+    reportFailure('清理历史版本', error);
+  } finally {
+    cleanupBusy.value = false;
+  }
 }
 function openBackupImport(mode: 'full' | 'scope') {
   backupImportMode.value = mode;
@@ -162,6 +315,7 @@ function rehydrateImportedData() {
   recovery.rehydrateFromSettings();
   reader.rehydrateFromSettings();
   favorites.clearSelection();
+  statsRefreshTick.value += 1;
 }
 function formatBackupScopeOption(option: PhoneBackupScopeOption, index: number) {
   return `${index + 1}. ${option.label}｜${option.domainLabels.join('、') || '创作内容'}｜${option.items} 项`;
@@ -293,6 +447,15 @@ async function onBackupSelected(event: Event) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.pc-cleanup-group {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--pc-border);
+}
+.pc-cleanup-head {
+  min-width: 0;
 }
 .pc-tag {
   flex: 0 0 auto;

@@ -56,7 +56,7 @@ test('plugin preset replacement and repository boundaries remain transactional',
     /deleteRecordFile/u,
   );
   assert.match(repositoryStore, /repositorySchemaVersion:\s*1/);
-  assert.match(repositoryStore, /const backup = buildPhoneBackup\(\)/);
+  assert.match(repositoryStore, /const backup = await buildHydratedPhoneBackup\(\)/);
   assert.match(repositoryStore, /await\s+presetStore\.exportBackupRecords\(\)/);
   assert.match(repositoryStore, /getEmbeddedPluginPresets\(backup\)/);
   assert.match(repositoryStore, /embeddedPluginPresets\.records\.length/);

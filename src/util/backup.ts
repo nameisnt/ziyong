@@ -4,7 +4,23 @@ import { promptField } from '@/store/prompts';
 import { recoveryField } from '@/store/recovery';
 import { readerSettingsField } from '@/store/reader';
 import { usePluginPresetStore } from '@/store/pluginPresets';
-import { getCurrentChatScopeKey } from '@/store/chatScoped';
+import {
+  getCurrentChatScopeKey,
+  getEffectiveScopeDataSync,
+  hydrateChatScopedEnvelopeForExport,
+  readChatScopedEnvelope,
+  type ChatScopedEnvelope,
+  type ChatScopedFileEntry,
+} from '@/store/chatScoped';
+import {
+  canUseChatScopedFileApi,
+  deleteCachedChatScopeData,
+  deleteChatScopeFile,
+  isScopeValueEffectivelyEmpty,
+  setCachedChatScopeData,
+  uploadChatScopeFile,
+} from '@/util/chatScopedFiles';
+import { decodeScopePayload } from '@/util/scopeStorageCodec';
 import {
   getEmbeddedPluginPresets,
   isFullPhoneBackup,
@@ -103,7 +119,9 @@ function isChatScopedEnvelope(value: unknown): value is {
 type ChatScopedBackupEnvelope = {
   __chatScoped: true;
   legacyScopeMigrations: Record<string, string>;
+  scopeFiles?: Record<string, ChatScopedFileEntry>;
   scopes: Record<string, unknown>;
+  storageVersion?: 2;
 };
 
 type StagedPhoneBackupDomainImport = {
@@ -191,11 +209,116 @@ function cloneChatScopedEnvelope(raw: unknown): ChatScopedBackupEnvelope {
         ),
       )
     : {};
+  const rawScopeFiles = isRecord((raw as Record<string, unknown>).scopeFiles)
+    ? ((raw as Record<string, unknown>).scopeFiles as Record<string, ChatScopedFileEntry>)
+    : undefined;
+  const hasScopeFiles = Boolean(rawScopeFiles && Object.keys(rawScopeFiles).length);
   return {
     __chatScoped: true,
     legacyScopeMigrations,
+    ...(hasScopeFiles ? { scopeFiles: klona(rawScopeFiles), storageVersion: 2 as const } : {}),
     scopes: klona(raw.scopes),
   };
+}
+
+interface ExternalizedStagedDomainsResult {
+  domains: StagedPhoneBackupDomainImport[];
+  supersededPaths: string[];
+  uploadedPaths: string[];
+  applyCache: () => void;
+}
+
+async function externalizeStagedChatDomains(
+  stagedDomains: StagedPhoneBackupDomainImport[],
+  options: { onlyScopeKey?: string } = {},
+): Promise<ExternalizedStagedDomainsResult> {
+  const uploadedPaths: string[] = [];
+  const supersededPaths: string[] = [];
+  const cacheUpdates: Array<() => void> = [];
+  const canUpload = canUseChatScopedFileApi();
+  const currentScopeKey = getCurrentChatScopeKey();
+
+  try {
+    const nextDomains: StagedPhoneBackupDomainImport[] = [];
+    for (const entry of stagedDomains) {
+      const { data, domain } = entry;
+      if (domain.scope !== 'chat' || !domain.field || !isChatScopedEnvelope(data)) {
+        nextDomains.push(entry);
+        continue;
+      }
+
+      const field = domain.field;
+      const previous = readChatScopedEnvelope(field, currentScopeKey);
+      const prevFiles = previous.scopeFiles ?? {};
+      const nextScopeFiles: Record<string, ChatScopedFileEntry> = options.onlyScopeKey ? { ...prevFiles } : {};
+      const nextInlineScopes: Record<string, unknown> = options.onlyScopeKey ? { ...previous.scopes } : {};
+      const keysToProcess = options.onlyScopeKey
+        ? Object.prototype.hasOwnProperty.call(data.scopes, options.onlyScopeKey)
+          ? [options.onlyScopeKey]
+          : []
+        : Object.keys(data.scopes);
+
+      for (const scopeKey of keysToProcess) {
+        const decoded = decodeScopePayload(data.scopes[scopeKey]);
+        if (isScopeValueEffectivelyEmpty(decoded)) {
+          const oldPath = prevFiles[scopeKey]?.path;
+          if (oldPath) supersededPaths.push(oldPath);
+          delete nextScopeFiles[scopeKey];
+          delete nextInlineScopes[scopeKey];
+          cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
+          continue;
+        }
+        if (canUpload) {
+          const uploaded = await uploadChatScopeFile(field, scopeKey, decoded);
+          uploadedPaths.push(uploaded.path);
+          const oldPath = prevFiles[scopeKey]?.path;
+          if (oldPath && oldPath !== uploaded.path) supersededPaths.push(oldPath);
+          nextScopeFiles[scopeKey] = uploaded;
+          delete nextInlineScopes[scopeKey];
+          cacheUpdates.push(() => setCachedChatScopeData(field, scopeKey, decoded, currentScopeKey, uploaded.path));
+        } else {
+          delete nextScopeFiles[scopeKey];
+          nextInlineScopes[scopeKey] = decoded;
+          cacheUpdates.push(() => setCachedChatScopeData(field, scopeKey, decoded, currentScopeKey));
+        }
+      }
+
+      if (!options.onlyScopeKey) {
+        Object.entries(prevFiles).forEach(([scopeKey, fileEntry]) => {
+          if (!Object.prototype.hasOwnProperty.call(nextScopeFiles, scopeKey)) {
+            supersededPaths.push(fileEntry.path);
+            cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
+          }
+        });
+      }
+
+      const hasFiles = Object.keys(nextScopeFiles).length > 0;
+      const legacyScopeMigrations = isRecord(data.legacyScopeMigrations)
+        ? Object.fromEntries(
+            Object.entries(data.legacyScopeMigrations).filter(
+              (item): item is [string, string] => typeof item[1] === 'string',
+            ),
+          )
+        : {};
+      const externalizedEnvelope: ChatScopedEnvelope = {
+        __chatScoped: true,
+        legacyScopeMigrations,
+        ...(hasFiles ? { scopeFiles: nextScopeFiles, storageVersion: 2 as const } : {}),
+        scopes: nextInlineScopes,
+      };
+      nextDomains.push({ data: externalizedEnvelope, domain });
+    }
+
+    return {
+      applyCache: () => cacheUpdates.forEach(fn => fn()),
+      domains: nextDomains,
+      supersededPaths,
+      uploadedPaths,
+    };
+  } catch (error) {
+    await Promise.all(uploadedPaths.map(path => deleteChatScopeFile(path)));
+    throw error;
+  }
 }
 
 function stageDomainImports(
@@ -415,17 +538,55 @@ function sanitizeSettingsForJsonBackup(rawSettings: unknown) {
   return parsed;
 }
 
+export async function hydrateChatDomainsForBackupExport(targetScopeKeys?: readonly string[]) {
+  const registeredDomains = getRegisteredPhoneBackupDomains();
+  const hydrated: Record<string, unknown> = {};
+  for (const domain of registeredDomains) {
+    if (domain.scope !== 'chat' || !domain.field) continue;
+    hydrated[domain.key] = await hydrateChatScopedEnvelopeForExport(domain.field, targetScopeKeys);
+  }
+  return hydrated;
+}
+
 export function buildPhoneBackup(
   options: {
     chatFloorBackups?: ChatFloorBackup[];
     homeIconAssets?: Array<{ data: string; id: string; name: string }>;
+    hydratedDomains?: Record<string, unknown>;
     pluginPresets?: PluginPresetBackupBundle;
     worldbooks?: PhoneBackupWorldbook[];
   } = {},
 ): PhoneBackup {
   const scopeKey = getCurrentChatScopeKey();
   const registeredDomains = getRegisteredPhoneBackupDomains();
-  const domains = Object.fromEntries(registeredDomains.map(domain => [domain.key, domain.exportData(scopeKey)]));
+  const domains = Object.fromEntries(
+    registeredDomains.map(domain => {
+      if (options.hydratedDomains && Object.prototype.hasOwnProperty.call(options.hydratedDomains, domain.key)) {
+        return [domain.key, options.hydratedDomains[domain.key]];
+      }
+      if (domain.scope === 'chat' && domain.field) {
+        const envelope = readChatScopedEnvelope(domain.field, scopeKey);
+        const scopes: Record<string, unknown> = {};
+        Object.keys(envelope.scopes).forEach(key => {
+          const val = getEffectiveScopeDataSync(domain.field!, envelope, key);
+          if (typeof val !== 'undefined') scopes[key] = klona(val);
+        });
+        Object.keys(envelope.scopeFiles ?? {}).forEach(key => {
+          const val = getEffectiveScopeDataSync(domain.field!, envelope, key);
+          if (typeof val !== 'undefined') scopes[key] = klona(val);
+        });
+        return [
+          domain.key,
+          {
+            __chatScoped: true,
+            legacyScopeMigrations: { ...envelope.legacyScopeMigrations },
+            scopes,
+          },
+        ];
+      }
+      return [domain.key, domain.exportData(scopeKey)];
+    }),
+  );
   const pluginPresets = options.pluginPresets
     ? klona(options.pluginPresets)
     : { appDefaults: {}, records: [] };
@@ -448,6 +609,11 @@ export function buildPhoneBackup(
       worldbooks: options.worldbooks ?? [],
     },
   });
+}
+
+export async function buildHydratedPhoneBackup() {
+  const hydratedDomains = await hydrateChatDomainsForBackupExport();
+  return buildPhoneBackup({ hydratedDomains });
 }
 
 async function readAssociatedWorldbooks(backups: ChatFloorBackup[]) {
@@ -495,10 +661,14 @@ async function readHomeIconBackupAssets(settings: Settings) {
 export async function buildCompletePhoneBackup() {
   const presetStore = usePluginPresetStore();
   const settings = sanitizeSettingsForJsonBackup(_.get(extension_settings, setting_field, {}));
-  const chatFloorBackups = await listChatFloorBackups();
+  const [chatFloorBackups, hydratedDomains] = await Promise.all([
+    listChatFloorBackups(),
+    hydrateChatDomainsForBackupExport(),
+  ]);
   return buildPhoneBackup({
     chatFloorBackups,
     homeIconAssets: await readHomeIconBackupAssets(settings),
+    hydratedDomains,
     pluginPresets: await presetStore.exportBackupBundle(),
     worldbooks: await readAssociatedWorldbooks(chatFloorBackups),
   });
@@ -509,20 +679,31 @@ export async function downloadPhoneBackup() {
   downloadBackupObject(backup, `sillytavern-phone-backup-${timestampLabel(new Date())}.json`);
 }
 
-export function buildCurrentChatPhoneBackup(): PhoneBackup {
+export function buildCurrentChatPhoneBackup(hydratedDomains?: Record<string, unknown>): PhoneBackup {
   const scopeKey = getCurrentChatScopeKey();
   const registeredDomains = getRegisteredPhoneBackupDomains();
   const chatDomains = selectCurrentChatBackupDomains(registeredDomains);
   const domains = Object.fromEntries(
     chatDomains.map(domain => {
-      const envelope = cloneChatScopedEnvelope(domain.exportData(scopeKey));
-      const currentScopeData = envelope.scopes[scopeKey];
+      const sourceRaw =
+        hydratedDomains && Object.prototype.hasOwnProperty.call(hydratedDomains, domain.key)
+          ? hydratedDomains[domain.key]
+          : domain.exportData(scopeKey);
+      const envelope = cloneChatScopedEnvelope(sourceRaw);
+      let currentScopeData = envelope.scopes[scopeKey];
+      if (typeof currentScopeData === 'undefined' && domain.field) {
+        currentScopeData = getEffectiveScopeDataSync(
+          domain.field,
+          readChatScopedEnvelope(domain.field, scopeKey),
+          scopeKey,
+        );
+      }
       return [
         domain.key,
         {
           __chatScoped: true,
           legacyScopeMigrations: {},
-          scopes: typeof currentScopeData === 'undefined' ? {} : { [scopeKey]: currentScopeData },
+          scopes: typeof currentScopeData === 'undefined' ? {} : { [scopeKey]: klona(currentScopeData) },
         },
       ];
     }),
@@ -539,8 +720,14 @@ export function buildCurrentChatPhoneBackup(): PhoneBackup {
   });
 }
 
-export function downloadCurrentChatPhoneBackup() {
-  const backup = buildCurrentChatPhoneBackup();
+export async function buildCurrentChatPhoneBackupAsync(): Promise<PhoneBackup> {
+  const scopeKey = getCurrentChatScopeKey();
+  const hydratedDomains = await hydrateChatDomainsForBackupExport([scopeKey]);
+  return buildCurrentChatPhoneBackup(hydratedDomains);
+}
+
+export async function downloadCurrentChatPhoneBackup() {
+  const backup = await buildCurrentChatPhoneBackupAsync();
   downloadBackupObject(backup, `sillytavern-phone-current-chat-${timestampLabel(new Date())}.json`);
 }
 
@@ -629,12 +816,20 @@ export function planPhoneBackupScopeImport(backup: PhoneBackup, sourceScopeKey: 
 
 export async function importPhoneBackupScopeToCurrentChat(backup: PhoneBackup, sourceScopeKey: string) {
   const { stagedDomains, targetScopeKey } = preparePhoneBackupScopeImport(backup, sourceScopeKey);
+  const externalized = await externalizeStagedChatDomains(stagedDomains, { onlyScopeKey: targetScopeKey });
 
-  await commitBackupImport(() => {
-    stagedDomains.forEach(({ data, domain }) => domain.importData(data));
-  }, getDomainRehydrateHandlers(stagedDomains));
+  try {
+    await commitBackupImport(() => {
+      externalized.domains.forEach(({ data, domain }) => domain.importData(data));
+      externalized.applyCache();
+    }, getDomainRehydrateHandlers(externalized.domains));
+  } catch (error) {
+    await Promise.all(externalized.uploadedPaths.map(path => deleteChatScopeFile(path)));
+    throw error;
+  }
+  await Promise.all(externalized.supersededPaths.map(path => deleteChatScopeFile(path)));
   return {
-    importedDomains: stagedDomains.length,
+    importedDomains: externalized.domains.length,
     sourceScopeKey,
     targetScopeKey,
   };
@@ -648,11 +843,14 @@ export async function clearAllPhoneGeneratedContent() {
     })),
     getBackupDomainVersions(),
   );
+  const externalized = await externalizeStagedChatDomains(stagedDomains);
   await commitBackupImport(() => {
-    stagedDomains.forEach(({ data, domain }) => {
+    externalized.domains.forEach(({ data, domain }) => {
       domain.importData(data);
     });
-  }, getDomainRehydrateHandlers(stagedDomains));
+    externalized.applyCache();
+  }, getDomainRehydrateHandlers(externalized.domains));
+  await Promise.all(externalized.supersededPaths.map(path => deleteChatScopeFile(path)));
 }
 
 function prepareFullPhoneBackupImport(backup: PhoneBackup): PreparedFullPhoneBackupImport {
@@ -756,6 +954,7 @@ export async function applyPhoneBackup(backup: PhoneBackup) {
   const prepared = prepareFullPhoneBackupImport(backup);
   const { chatFloorBackups, data, embeddedPluginPresets, homeIconAssets, stagedDomains, stagedSettings, worldbooks } =
     prepared;
+  const externalized = await externalizeStagedChatDomains(stagedDomains);
 
   const commitSettings = () =>
     commitBackupImport(() => {
@@ -764,46 +963,54 @@ export async function applyPhoneBackup(backup: PhoneBackup) {
       _.set(extension_settings, baguField, klona(data.bagu));
       _.set(extension_settings, readerSettingsField, klona(data.reader));
       _.set(extension_settings, recoveryField, klona(data.recoveries));
-      stagedDomains.forEach(({ data: domainData, domain }) => {
+      externalized.domains.forEach(({ data: domainData, domain }) => {
         domain.importData(domainData);
       });
+      externalized.applyCache();
     }, getRegisteredPhoneBackupRehydrateHandlers());
 
-  if (!embeddedPluginPresets && !homeIconAssets.length && !chatFloorBackups.length && !worldbooks.length) {
-    await commitSettings();
-    return;
-  }
+  try {
+    if (!embeddedPluginPresets && !homeIconAssets.length && !chatFloorBackups.length && !worldbooks.length) {
+      await commitSettings();
+      await Promise.all(externalized.supersededPaths.map(path => deleteChatScopeFile(path)));
+      return;
+    }
 
-  const presetStore = usePluginPresetStore();
-  const currentPluginPresets = embeddedPluginPresets ? await presetStore.exportBackupBundle() : null;
-  const currentChatFloorBackups = chatFloorBackups.length ? await listChatFloorBackups() : [];
-  const currentWorldbooks = await captureWorldbookSnapshot(worldbooks);
-  const uploadedPaths: string[] = [];
-  const restoreResources = async () => {
-    await Promise.all(uploadedPaths.map(deleteImportedHomeIcon));
-    if (embeddedPluginPresets && currentPluginPresets) await presetStore.replaceBackupBundle(currentPluginPresets);
-    if (chatFloorBackups.length) await replaceChatFloorBackups(currentChatFloorBackups);
-    await restoreWorldbookSnapshot(currentWorldbooks);
-  };
-  await executeBackupResourceTransaction({
-    captureSnapshot: () => true,
-    commitSettings,
-    replaceResource: async () => {
-      try {
-        for (const asset of homeIconAssets) {
-          const path = await uploadHomeIconBackupAsset(asset);
-          uploadedPaths.push(path);
-          const stagedAsset = stagedSettings.homeIconAssets.find(item => item.id === asset.id);
-          if (stagedAsset) stagedAsset.path = path;
+    const presetStore = usePluginPresetStore();
+    const currentPluginPresets = embeddedPluginPresets ? await presetStore.exportBackupBundle() : null;
+    const currentChatFloorBackups = chatFloorBackups.length ? await listChatFloorBackups() : [];
+    const currentWorldbooks = await captureWorldbookSnapshot(worldbooks);
+    const uploadedPaths: string[] = [];
+    const restoreResources = async () => {
+      await Promise.all(uploadedPaths.map(deleteImportedHomeIcon));
+      if (embeddedPluginPresets && currentPluginPresets) await presetStore.replaceBackupBundle(currentPluginPresets);
+      if (chatFloorBackups.length) await replaceChatFloorBackups(currentChatFloorBackups);
+      await restoreWorldbookSnapshot(currentWorldbooks);
+    };
+    await executeBackupResourceTransaction({
+      captureSnapshot: () => true,
+      commitSettings,
+      replaceResource: async () => {
+        try {
+          for (const asset of homeIconAssets) {
+            const path = await uploadHomeIconBackupAsset(asset);
+            uploadedPaths.push(path);
+            const stagedAsset = stagedSettings.homeIconAssets.find(item => item.id === asset.id);
+            if (stagedAsset) stagedAsset.path = path;
+          }
+          if (embeddedPluginPresets) await presetStore.replaceBackupBundle(embeddedPluginPresets);
+          if (chatFloorBackups.length) await replaceChatFloorBackups(chatFloorBackups);
+          await replaceWorldbooks(worldbooks);
+        } catch (error) {
+          await restoreResources();
+          throw error;
         }
-        if (embeddedPluginPresets) await presetStore.replaceBackupBundle(embeddedPluginPresets);
-        if (chatFloorBackups.length) await replaceChatFloorBackups(chatFloorBackups);
-        await replaceWorldbooks(worldbooks);
-      } catch (error) {
-        await restoreResources();
-        throw error;
-      }
-    },
-    restoreResource: restoreResources,
-  });
+      },
+      restoreResource: restoreResources,
+    });
+    await Promise.all(externalized.supersededPaths.map(path => deleteChatScopeFile(path)));
+  } catch (error) {
+    await Promise.all(externalized.uploadedPaths.map(path => deleteChatScopeFile(path)));
+    throw error;
+  }
 }

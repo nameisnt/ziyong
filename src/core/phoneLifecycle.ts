@@ -8,6 +8,8 @@ import { useGenerationAliasesStore } from '@/store/generationAliases';
 import { useNativePresetGroups } from '@/apps/preset-manager/nativeGroups';
 import { usePresetLinkStore } from '@/apps/preset-link/store';
 import { installChatBranchInheritance } from '@/util/chatBranchInheritance';
+import { scheduleIdleTask } from '@/util/idleTask';
+import { migrateAllLegacyInlineScopes } from '@/util/storageCleanup';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
 import { extension_settings } from '@sillytavern/scripts/extensions';
@@ -101,6 +103,11 @@ export function initPhoneLifecycle() {
     state.initialized = true;
     installWorkbenchAutoRunner();
     window.setTimeout(syncNativeLauncherVisibility, 0);
+    scheduleIdleTask(() => {
+      void migrateAllLegacyInlineScopes().catch(error => {
+        console.warn('[功能性阅读器] 后台迁移聊天数据文件失败', error);
+      });
+    }, 4000);
   } catch (error) {
     console.error('[功能性阅读器] 初始化失败', error);
     const message = error instanceof Error ? error.message : String(error);

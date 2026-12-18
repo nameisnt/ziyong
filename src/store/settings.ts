@@ -566,6 +566,7 @@ export const useSettingsStore = defineStore('settings', () => {
       outputCleaningEnabled: false,
       outputCleaningEndTags: '</think>',
       rpmLimit: 10,
+      saveReasoning: true,
       sourceMode: 'latest',
       tavernPresetName: '',
       resultMode: 'preview',

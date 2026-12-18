@@ -11,6 +11,7 @@ import {
   activateContentVersion,
   appendContentVersion,
   deleteContentVersion,
+  keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
 import { validateInplace } from '@/util/zod';
@@ -322,6 +323,16 @@ export const useDiaryStore = defineStore('diary', () => {
     return activeVersion ? { activeVersion, entry } : null;
   }
 
+  function keepOnlyEntryVersion(bookId: string, entryId: string, versionId: string) {
+    const book = getBook(bookId);
+    const entry = getEntry(bookId, entryId);
+    if (!book || !entry) return null;
+    const kept = keepOnlyContentVersion(entry, versionId, () => applyEntryVersion(entry, book), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('diary', [entryId, removedId]),
+    });
+    return kept ? { activeVersion: kept.keptVersion, entry } : null;
+  }
+
   function deleteEntry(bookId: string, entryId: string) {
     const book = getBook(bookId);
     if (!book) return;
@@ -347,6 +358,7 @@ export const useDiaryStore = defineStore('diary', () => {
     createEntry,
     data,
     deleteEntryVersion,
+    keepOnlyEntryVersion,
     deleteFailedDraft,
     deleteBook,
     deleteEntry,

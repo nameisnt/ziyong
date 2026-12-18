@@ -77,12 +77,32 @@ async function loadChatScopedDomain(settings, saveCalls) {
   source = source
     .replace("import { parsePrettified } from '@/util/zod';", '')
     .replace("import { getOptionalGlobalFunction, getOptionalGlobalValue, onTavernEvent } from '@/util/runtime';", '')
+    .replace(/import \{[\s\S]*?\} from '@\/util\/chatScopedFiles';\n?/u, '')
+    .replace("import { decodeScopePayload, encodeScopePayload } from '@/util/scopeStorageCodec';", '')
+    .replace("export { renameCachedChatScopeKeys };", '')
+    .replace("export type { ChatScopedFileEntry };", '')
     .replace('// eslint-disable-next-line import-x/no-nodejs-modules\n', '')
     .replace("import { saveSettingsDebounced } from '@sillytavern/script';", '')
     .replace("import { extension_settings } from '@sillytavern/scripts/extensions';", '')
     .replace("import type { ZodType } from 'zod';", '');
 
   const runtime = `
+    const canUseChatScopedFileApi = () => false;
+    const deleteCachedChatScopeData = () => {};
+    const deleteChatScopeFile = async () => {};
+    const flushAllChatScopeFileUploads = async () => {};
+    const getCachedChatScopeData = () => undefined;
+    const getChatScopeWriteSeq = () => 0;
+    const isChatScopedFileEntry = () => false;
+    const isScopeValueEffectivelyEmpty = () => false;
+    const loadChatScopeFileCached = async () => undefined;
+    const nextChatScopeWriteSeq = () => 1;
+    const setCachedChatScopeData = () => {};
+    const trackPendingChatScopeUpload = (_f, _k, task) => task;
+    const updateCachedChatScopePath = () => {};
+    const uploadChatScopeFile = async () => { throw new Error('unsupported'); };
+    const decodeScopePayload = value => value;
+    const encodeScopePayload = value => value;
     const extension_settings = globalThis.__extensionSettings;
     const saveSettingsDebounced = () => { globalThis.__saveCalls.count += 1; };
     const parsePrettified = (schema, value) => {

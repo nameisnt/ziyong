@@ -26,6 +26,7 @@ export default definePhoneApp({
   backupDomains: [
     {
       category: 'content',
+      field: externalProfileGenerationDraftsField,
       key: 'external-profile-generation-drafts',
       exportData: currentScopeKey =>
         readChatScopedEnvelope(externalProfileGenerationDraftsField, currentScopeKey || getCurrentChatScopeKey()),

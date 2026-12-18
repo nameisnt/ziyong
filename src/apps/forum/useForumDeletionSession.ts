@@ -1,6 +1,7 @@
 import { useForumStore } from '@/store/forum';
 import type { ForumBoard, ForumThread } from '@/type/forum';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 
 export function useForumDeletionSession(options: {
   confirmDelete: (message: string, confirmLabel: string) => Promise<boolean>;
@@ -11,8 +12,24 @@ export function useForumDeletionSession(options: {
   navigateToBoard: (board: ForumBoard) => void;
   navigateToThread: (title: string, params: { boardId: string; threadId: string; versionId: string }) => void;
   notifySuccess: (message: string) => void;
+  selectNoticeOption?: (
+    message: string,
+    options: {
+      actions: Array<{ id: string; label: string; role?: 'danger' | 'primary' | 'soft' }>;
+      kind?: 'warning';
+      title?: string;
+    },
+  ) => Promise<string | null>;
 }) {
   const forum = useForumStore();
+
+  function collectBoardReferenceIds(board: ForumBoard | null | undefined) {
+    if (!board) return [];
+    return board.threads.flatMap(thread => [
+      `forum:${board.id}:thread:${thread.id}:main`,
+      `forum:${board.id}:thread:${thread.id}:full`,
+    ]);
+  }
 
   async function removeForumVersion(versionId: string) {
     const board = options.getActiveBoard();
@@ -22,9 +39,11 @@ export function useForumDeletionSession(options: {
       versions: thread.versions,
       versionId,
       confirmNotice: (message, settings) => options.confirmDelete(message, settings.confirmLabel),
+      selectNoticeOption: options.selectNoticeOption,
       entityLabel: '主题',
       note: '该版本的主楼和回复会一起删除。',
       remove: () => forum.deleteThreadVersion(board.id, thread.id, versionId),
+      keepOnly: () => forum.keepOnlyThreadVersion(board.id, thread.id, versionId),
       activate: previous => {
         forum.activateThreadVersion(board.id, thread.id, previous.id);
       },
@@ -43,7 +62,10 @@ export function useForumDeletionSession(options: {
   async function removeBoard(boardId: string) {
     const board = forum.getBoard(boardId);
     const shouldDelete = await options.confirmDelete(
-      `要删除板块“${board?.name || '未命名板块'}”吗？里面的帖子和回复都会一起删除。`,
+      appendReferenceDeletionWarning(
+        `要删除板块“${board?.name || '未命名板块'}”吗？里面的帖子和回复都会一起删除。`,
+        collectBoardReferenceIds(board),
+      ),
       '删除',
     );
     if (!shouldDelete) return;
@@ -56,7 +78,10 @@ export function useForumDeletionSession(options: {
     if (!selected.length) return;
     const threadCount = selected.reduce((sum, board) => sum + board.threads.length, 0);
     const shouldDelete = await options.confirmDelete(
-      `要删除所选 ${selected.length} 个板块及其中 ${threadCount} 个帖子吗？回复也会一起删除。`,
+      appendReferenceDeletionWarning(
+        `要删除所选 ${selected.length} 个板块及其中 ${threadCount} 个帖子吗？回复也会一起删除。`,
+        selected.flatMap(board => collectBoardReferenceIds(board)),
+      ),
       '删除所选',
     );
     if (!shouldDelete) return;
@@ -71,7 +96,10 @@ export function useForumDeletionSession(options: {
       return;
     }
     const shouldDelete = await options.confirmDelete(
-      `要删除帖子“${thread?.title || '未命名帖子'}”的最后一个版本吗？主楼、回复和帖子记录会一起移除。`,
+      appendReferenceDeletionWarning(
+        `要删除帖子“${thread?.title || '未命名帖子'}”的最后一个版本吗？主楼、回复和帖子记录会一起移除。`,
+        [`forum:${boardId}:thread:${threadId}:main`, `forum:${boardId}:thread:${threadId}:full`],
+      ),
       '删除',
     );
     if (!shouldDelete) return;

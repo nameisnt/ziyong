@@ -138,6 +138,7 @@ export default definePhoneApp({
   backupDomains: [
     {
       category: 'content',
+      field: digestField,
       key: 'digests',
       exportData: currentScopeKey => readChatScopedEnvelope(digestField, currentScopeKey || getCurrentChatScopeKey()),
       importData: data => {

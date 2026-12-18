@@ -1,17 +1,41 @@
 import { parsePrettified } from '@/util/zod';
 import { getOptionalGlobalFunction, getOptionalGlobalValue, onTavernEvent } from '@/util/runtime';
+import {
+  canUseChatScopedFileApi,
+  deleteCachedChatScopeData,
+  deleteChatScopeFile,
+  flushAllChatScopeFileUploads,
+  getCachedChatScopeData,
+  getChatScopeWriteSeq,
+  isChatScopedFileEntry,
+  isScopeValueEffectivelyEmpty,
+  loadChatScopeFileCached,
+  nextChatScopeWriteSeq,
+  renameCachedChatScopeKeys,
+  setCachedChatScopeData,
+  trackPendingChatScopeUpload,
+  updateCachedChatScopePath,
+  uploadChatScopeFile,
+  type ChatScopedFileEntry,
+} from '@/util/chatScopedFiles';
+import { decodeScopePayload, encodeScopePayload } from '@/util/scopeStorageCodec';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
 import { extension_settings } from '@sillytavern/scripts/extensions';
 import type { ZodType } from 'zod';
 
-interface ChatScopedEnvelope {
+export { renameCachedChatScopeKeys };
+export type { ChatScopedFileEntry };
+
+export interface ChatScopedEnvelope {
   __chatScoped: true;
   legacyScopeMigrations: Record<string, string>;
+  scopeFiles?: Record<string, ChatScopedFileEntry>;
   scopes: Record<string, unknown>;
+  storageVersion?: 2;
 }
 
-const liveScopedDomains = new Set<{ flush: () => void; reload: () => void }>();
+const liveScopedDomains = new Set<{ field: string; flush: () => void; reload: () => void }>();
 
 // 任何一次作用域数据写入都会推进这个版本号，供「用过的作用域」等扫描结果做缓存失效。
 let chatScopedRevision = 0;
@@ -36,10 +60,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function parseScopeFilesRecord(raw: unknown): Record<string, ChatScopedFileEntry> {
+  if (!isRecord(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).filter((entry): entry is [string, ChatScopedFileEntry] => isChatScopedFileEntry(entry[1])),
+  );
+}
+
 export function readChatScopedEnvelope(field: string, currentScopeKey: string): ChatScopedEnvelope {
   const raw = _.get(extension_settings, field);
 
-  if (isRecord(raw) && raw.__chatScoped === true && isRecord(raw.scopes)) {
+  if (isRecord(raw) && raw.__chatScoped === true && (isRecord(raw.scopes) || isRecord(raw.scopeFiles))) {
     const legacyScopeMigrations = isRecord(raw.legacyScopeMigrations)
       ? Object.fromEntries(
           Object.entries(raw.legacyScopeMigrations).filter(
@@ -47,10 +78,14 @@ export function readChatScopedEnvelope(field: string, currentScopeKey: string): 
           ),
         )
       : {};
+    const scopeFiles = parseScopeFilesRecord(raw.scopeFiles);
+    const hasScopeFiles = Object.keys(scopeFiles).length > 0;
     return {
       __chatScoped: true,
       legacyScopeMigrations,
-      scopes: { ...raw.scopes },
+      ...(hasScopeFiles ? { scopeFiles } : {}),
+      scopes: isRecord(raw.scopes) ? { ...raw.scopes } : {},
+      ...(raw.storageVersion === 2 || hasScopeFiles ? { storageVersion: 2 as const } : {}),
     };
   }
 
@@ -69,6 +104,249 @@ export function readChatScopedEnvelope(field: string, currentScopeKey: string): 
       [currentScopeKey]: raw,
     },
   };
+}
+
+export function listEnvelopeScopeKeys(envelope: ChatScopedEnvelope): string[] {
+  const keys = new Set<string>(Object.keys(envelope.scopes));
+  if (envelope.scopeFiles) {
+    Object.keys(envelope.scopeFiles).forEach(key => keys.add(key));
+  }
+  return [...keys];
+}
+
+export function getEffectiveScopeDataSync(
+  field: string,
+  envelope: ChatScopedEnvelope,
+  targetScopeKey: string,
+): unknown | undefined {
+  const fileEntry = envelope.scopeFiles?.[targetScopeKey];
+  const cached = getCachedChatScopeData(field, targetScopeKey, fileEntry?.path);
+  if (typeof cached !== 'undefined') return cached;
+  const inlineRaw = envelope.scopes[targetScopeKey];
+  if (typeof inlineRaw !== 'undefined') return decodeScopePayload(inlineRaw);
+  return undefined;
+}
+
+export async function ensureChatScopeLoaded(field: string, targetScopeKey: string): Promise<unknown | undefined> {
+  const envelope = readChatScopedEnvelope(field, targetScopeKey);
+  const existing = getEffectiveScopeDataSync(field, envelope, targetScopeKey);
+  if (typeof existing !== 'undefined') return existing;
+
+  const directFile = envelope.scopeFiles?.[targetScopeKey];
+  if (directFile) {
+    const decoded = await loadChatScopeFileCached(field, targetScopeKey, directFile, targetScopeKey);
+    bumpChatScopedRevision();
+    return decoded;
+  }
+
+  const compatibilityKeys = getCurrentScopeCompatibilityKeys(
+    targetScopeKey,
+    listEnvelopeScopeKeys(envelope),
+    envelope.legacyScopeMigrations,
+  );
+  for (const compatibilityKey of compatibilityKeys) {
+    const compatInline = envelope.scopes[compatibilityKey];
+    if (typeof compatInline !== 'undefined') return decodeScopePayload(compatInline);
+    const compatFile = envelope.scopeFiles?.[compatibilityKey];
+    if (compatFile) {
+      const decoded = await loadChatScopeFileCached(field, compatibilityKey, compatFile, targetScopeKey);
+      bumpChatScopedRevision();
+      return decoded;
+    }
+  }
+  return undefined;
+}
+
+export async function ensureChatDomainsLoadedForScope(fields: readonly string[], targetScopeKey: string) {
+  let loadedAny = false;
+  await Promise.all(
+    fields.map(async field => {
+      const envelope = readChatScopedEnvelope(field, targetScopeKey);
+      if (typeof getEffectiveScopeDataSync(field, envelope, targetScopeKey) !== 'undefined') return;
+      const loaded = await ensureChatScopeLoaded(field, targetScopeKey);
+      if (typeof loaded !== 'undefined') loadedAny = true;
+    }),
+  );
+  if (loadedAny) {
+    reloadChatScopedDomains();
+  }
+  return loadedAny;
+}
+
+export async function hydrateChatScopedEnvelopeForExport(
+  field: string,
+  targetScopeKeys?: readonly string[],
+): Promise<ChatScopedEnvelope> {
+  flushChatScopedDomains();
+  await flushAllChatScopeFileUploads();
+  const currentScopeKey = getCurrentChatScopeKey();
+  const envelope = readChatScopedEnvelope(field, currentScopeKey);
+  const keys = targetScopeKeys ? [...new Set(targetScopeKeys)] : listEnvelopeScopeKeys(envelope);
+  const scopes: Record<string, unknown> = {};
+
+  for (const key of keys) {
+    const syncData = getEffectiveScopeDataSync(field, envelope, key);
+    if (typeof syncData !== 'undefined') {
+      scopes[key] = klona(syncData);
+      continue;
+    }
+    const fileEntry = envelope.scopeFiles?.[key];
+    if (fileEntry) {
+      const decoded = await loadChatScopeFileCached(field, key, fileEntry, currentScopeKey);
+      scopes[key] = klona(decoded);
+    }
+  }
+
+  return {
+    __chatScoped: true,
+    legacyScopeMigrations: { ...envelope.legacyScopeMigrations },
+    scopes,
+  };
+}
+
+export async function writeChatScopedEnvelopeExternalized(
+  field: string,
+  nextEnvelope: ChatScopedEnvelope,
+  options: { preserveOtherScopeFiles?: boolean } = {},
+) {
+  const currentScopeKey = getCurrentChatScopeKey();
+  const previousEnvelope = readChatScopedEnvelope(field, currentScopeKey);
+  const prevFiles = previousEnvelope.scopeFiles ?? {};
+  const nextScopeFiles: Record<string, ChatScopedFileEntry> = options.preserveOtherScopeFiles ? { ...prevFiles } : {};
+  const remainingInlineScopes: Record<string, unknown> = options.preserveOtherScopeFiles
+    ? { ...previousEnvelope.scopes }
+    : {};
+  const supersededPaths: string[] = [];
+  let externalized = 0;
+  let inlineFallback = 0;
+
+  const canUpload = canUseChatScopedFileApi();
+  for (const [key, rawValue] of Object.entries(nextEnvelope.scopes)) {
+    const decoded = decodeScopePayload(rawValue);
+    const seq = nextChatScopeWriteSeq(field, key);
+    if (isScopeValueEffectivelyEmpty(decoded)) {
+      const oldPath = prevFiles[key]?.path;
+      if (oldPath) supersededPaths.push(oldPath);
+      delete nextScopeFiles[key];
+      delete remainingInlineScopes[key];
+      deleteCachedChatScopeData(field, key);
+      continue;
+    }
+    if (canUpload) {
+      try {
+        const uploaded = await uploadChatScopeFile(field, key, decoded);
+        if (seq !== getChatScopeWriteSeq(field, key)) {
+          void deleteChatScopeFile(uploaded.path);
+          continue;
+        }
+        const oldPath = prevFiles[key]?.path;
+        if (oldPath && oldPath !== uploaded.path) supersededPaths.push(oldPath);
+        nextScopeFiles[key] = uploaded;
+        delete remainingInlineScopes[key];
+        setCachedChatScopeData(field, key, decoded, currentScopeKey, uploaded.path);
+        externalized += 1;
+        continue;
+      } catch (error) {
+        // 文件上传失败时回退到内联存储，保证聊天数据不丢失。
+        console.warn(`[tavern-phone] Externalized write failed for ${field}/${key}, falling back inline:`, error);
+      }
+    }
+    delete nextScopeFiles[key];
+    remainingInlineScopes[key] = encodeScopePayload(decoded);
+    setCachedChatScopeData(field, key, decoded, currentScopeKey);
+    inlineFallback += 1;
+  }
+
+  if (!options.preserveOtherScopeFiles) {
+    Object.entries(prevFiles).forEach(([key, entry]) => {
+      if (!Object.prototype.hasOwnProperty.call(nextScopeFiles, key)) {
+        supersededPaths.push(entry.path);
+        deleteCachedChatScopeData(field, key);
+      }
+    });
+  }
+
+  const hasScopeFiles = Object.keys(nextScopeFiles).length > 0;
+  const committed: ChatScopedEnvelope = {
+    __chatScoped: true,
+    legacyScopeMigrations: { ...nextEnvelope.legacyScopeMigrations },
+    ...(hasScopeFiles ? { scopeFiles: nextScopeFiles, storageVersion: 2 as const } : {}),
+    scopes: remainingInlineScopes,
+  };
+  _.set(extension_settings, field, committed);
+  bumpChatScopedRevision();
+  void saveSettingsDebounced();
+
+  await Promise.all(supersededPaths.map(path => deleteChatScopeFile(path)));
+  return {
+    deletedFiles: supersededPaths.length,
+    externalized,
+    inlineFallback,
+  };
+}
+
+export async function migrateInlineChatScopesToFiles(fields: readonly string[]) {
+  if (!canUseChatScopedFileApi()) {
+    return { failedScopes: 0, freedBytes: 0, migratedScopes: 0 };
+  }
+  const currentScopeKey = getCurrentChatScopeKey();
+  let migratedScopes = 0;
+  let failedScopes = 0;
+  let freedBytes = 0;
+
+  for (const field of fields) {
+    const envelope = readChatScopedEnvelope(field, currentScopeKey);
+    const inlineEntries = Object.entries(envelope.scopes);
+    if (!inlineEntries.length) continue;
+
+    let changed = false;
+    const nextScopeFiles: Record<string, ChatScopedFileEntry> = { ...(envelope.scopeFiles ?? {}) };
+    const nextScopes: Record<string, unknown> = { ...envelope.scopes };
+
+    for (const [key, rawValue] of inlineEntries) {
+      const decoded = decodeScopePayload(rawValue);
+      const inlineBytes = new TextEncoder().encode(JSON.stringify(rawValue)).byteLength;
+      if (isScopeValueEffectivelyEmpty(decoded)) {
+        delete nextScopes[key];
+        changed = true;
+        freedBytes += inlineBytes;
+        continue;
+      }
+      const seq = nextChatScopeWriteSeq(field, key);
+      try {
+        const uploaded = await uploadChatScopeFile(field, key, decoded);
+        if (seq !== getChatScopeWriteSeq(field, key)) {
+          void deleteChatScopeFile(uploaded.path);
+          continue;
+        }
+        const oldPath = nextScopeFiles[key]?.path;
+        nextScopeFiles[key] = uploaded;
+        delete nextScopes[key];
+        setCachedChatScopeData(field, key, decoded, currentScopeKey, uploaded.path);
+        if (oldPath && oldPath !== uploaded.path) void deleteChatScopeFile(oldPath);
+        changed = true;
+        migratedScopes += 1;
+        freedBytes += inlineBytes;
+      } catch (error) {
+        failedScopes += 1;
+        console.warn(`[tavern-phone] Inline migration failed for ${field}/${key}:`, error);
+      }
+    }
+
+    if (changed) {
+      const hasScopeFiles = Object.keys(nextScopeFiles).length > 0;
+      _.set(extension_settings, field, {
+        __chatScoped: true,
+        legacyScopeMigrations: envelope.legacyScopeMigrations,
+        ...(hasScopeFiles ? { scopeFiles: nextScopeFiles, storageVersion: 2 as const } : {}),
+        scopes: nextScopes,
+      } satisfies ChatScopedEnvelope);
+      bumpChatScopedRevision();
+      void saveSettingsDebounced();
+    }
+  }
+
+  return { failedScopes, freedBytes, migratedScopes };
 }
 
 export function getCurrentChatScopeKey() {
@@ -231,13 +509,15 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
   const scopeKey = ref(getCurrentChatScopeKey());
   const envelope = ref<ChatScopedEnvelope>(readChatScopedEnvelope(options.field, scopeKey.value));
   const hydrating = ref(false);
+  const loading = ref(false);
   const configError = ref('');
   const rawConfig = shallowRef<unknown>(undefined);
   let persistTimer: ReturnType<typeof window.setTimeout> | null = null;
+  let loadToken = 0;
 
   function parseScopeData(raw: unknown, targetScopeKey: string, defaultData: T) {
     try {
-      return parsePrettified(options.schema, klona(raw));
+      return parsePrettified(options.schema, klona(decodeScopePayload(raw)));
     } catch (error) {
       configError.value = `聊天数据“${targetScopeKey}”校验失败：${error instanceof Error ? error.message : '数据格式无效'}`;
       rawConfig.value = klona(raw);
@@ -247,16 +527,58 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
 
   function markLegacyScopesMigrated(targetScopeKey: string) {
     getLegacyNoChatScopeKeys(targetScopeKey).forEach(legacyScopeKey => {
-      if (typeof envelope.value.scopes[legacyScopeKey] === 'undefined') return;
+      const hasInline = typeof envelope.value.scopes[legacyScopeKey] !== 'undefined';
+      const hasFile = Boolean(envelope.value.scopeFiles?.[legacyScopeKey]);
+      if (!hasInline && !hasFile) return;
       envelope.value.legacyScopeMigrations[legacyScopeKey] = targetScopeKey;
     });
   }
 
+  function startAsyncFileHydration(
+    targetScopeKey: string,
+    fileScopeKey: string,
+    entry: ChatScopedFileEntry,
+    adoptCanonicalKey: boolean,
+  ) {
+    loadToken += 1;
+    const token = loadToken;
+    loading.value = true;
+    void loadChatScopeFileCached(options.field, fileScopeKey, entry, targetScopeKey)
+      .then(decoded => {
+        if (token !== loadToken || scopeKey.value !== targetScopeKey) return;
+        const defaultData = options.createDefault();
+        hydrating.value = true;
+        const parsed = parseScopeData(decoded, fileScopeKey, defaultData);
+        if (!configError.value) {
+          data.value = parsed;
+          if (!_.isEqual(parsed, defaultData)) {
+            markLegacyScopesMigrated(targetScopeKey);
+          }
+          setCachedChatScopeData(options.field, targetScopeKey, parsed, targetScopeKey, entry.path);
+        }
+        hydrating.value = false;
+        loading.value = false;
+        bumpChatScopedRevision();
+        if (adoptCanonicalKey && !configError.value) {
+          persistCurrentScope();
+        }
+      })
+      .catch(error => {
+        if (token !== loadToken || scopeKey.value !== targetScopeKey) return;
+        configError.value = `聊天数据文件读取失败（${targetScopeKey}）：${error instanceof Error ? error.message : '文件无法读取'}`;
+        loading.value = false;
+      });
+  }
+
   function loadScopeData(targetScopeKey: string) {
+    loadToken += 1;
+    loading.value = false;
     const defaultData = options.createDefault();
-    const raw = envelope.value.scopes[targetScopeKey];
-    if (typeof raw !== 'undefined') {
-      const parsed = parseScopeData(raw, targetScopeKey, defaultData);
+
+    const directFile = envelope.value.scopeFiles?.[targetScopeKey];
+    const cached = getCachedChatScopeData(options.field, targetScopeKey, directFile?.path);
+    if (typeof cached !== 'undefined') {
+      const parsed = parseScopeData(cached, targetScopeKey, defaultData);
       if (configError.value) return defaultData;
       if (!_.isEqual(parsed, defaultData)) {
         markLegacyScopesMigrated(targetScopeKey);
@@ -264,32 +586,66 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
       }
     }
 
+    const raw = envelope.value.scopes[targetScopeKey];
+    if (typeof raw !== 'undefined') {
+      const parsed = parseScopeData(raw, targetScopeKey, defaultData);
+      if (configError.value) return defaultData;
+      if (!_.isEqual(parsed, defaultData)) {
+        markLegacyScopesMigrated(targetScopeKey);
+        setCachedChatScopeData(options.field, targetScopeKey, parsed, targetScopeKey);
+        return parsed;
+      }
+    }
+
+    if (directFile) {
+      startAsyncFileHydration(targetScopeKey, targetScopeKey, directFile, false);
+      return defaultData;
+    }
+
     const compatibilityKeys = getCurrentScopeCompatibilityKeys(
       targetScopeKey,
-      Object.keys(envelope.value.scopes),
+      listEnvelopeScopeKeys(envelope.value),
       envelope.value.legacyScopeMigrations,
     );
     for (const compatibilityKey of compatibilityKeys) {
+      const compatFile = envelope.value.scopeFiles?.[compatibilityKey];
+      const compatCached = getCachedChatScopeData(options.field, compatibilityKey, compatFile?.path);
+      if (typeof compatCached !== 'undefined') {
+        const compatibilityData = parseScopeData(compatCached, compatibilityKey, defaultData);
+        if (configError.value) return defaultData;
+        if (!_.isEqual(compatibilityData, defaultData)) {
+          markLegacyScopesMigrated(targetScopeKey);
+          return compatibilityData;
+        }
+      }
       const compatibilityRaw = envelope.value.scopes[compatibilityKey];
-      if (typeof compatibilityRaw === 'undefined') continue;
-      const compatibilityData = parseScopeData(compatibilityRaw, compatibilityKey, defaultData);
-      if (configError.value) return defaultData;
-      if (!_.isEqual(compatibilityData, defaultData)) {
-        markLegacyScopesMigrated(targetScopeKey);
-        return compatibilityData;
+      if (typeof compatibilityRaw !== 'undefined') {
+        const compatibilityData = parseScopeData(compatibilityRaw, compatibilityKey, defaultData);
+        if (configError.value) return defaultData;
+        if (!_.isEqual(compatibilityData, defaultData)) {
+          markLegacyScopesMigrated(targetScopeKey);
+          return compatibilityData;
+        }
+      }
+      if (compatFile) {
+        startAsyncFileHydration(targetScopeKey, compatibilityKey, compatFile, true);
+        return defaultData;
       }
     }
+
     return typeof raw === 'undefined' ? defaultData : parseScopeData(raw, targetScopeKey, defaultData);
   }
 
   const data = ref<T>(loadScopeData(scopeKey.value));
-  const scopeKeys = computed(() => Object.keys(envelope.value.scopes));
+  const scopeKeys = computed(() => listEnvelopeScopeKeys(envelope.value));
 
   function getScopeData(targetScopeKey: string) {
-    const raw = envelope.value.scopes[targetScopeKey];
+    const fileEntry = envelope.value.scopeFiles?.[targetScopeKey];
+    const cached = getCachedChatScopeData(options.field, targetScopeKey, fileEntry?.path);
+    const raw = typeof cached !== 'undefined' ? cached : envelope.value.scopes[targetScopeKey];
     if (typeof raw === 'undefined') return null;
     try {
-      return parsePrettified(options.schema, klona(raw));
+      return parsePrettified(options.schema, klona(decodeScopePayload(raw)));
     } catch {
       // 存档里的 scope 可能来自旧版本或被手工改坏，解析失败按「没有数据」处理。
       return null;
@@ -298,29 +654,109 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
 
   function persistEnvelope() {
     chatScopedRevision += 1;
+    const scopeFiles = envelope.value.scopeFiles;
+    const hasScopeFiles = Boolean(scopeFiles && Object.keys(scopeFiles).length > 0);
     _.set(extension_settings, options.field, {
       __chatScoped: true,
       legacyScopeMigrations: envelope.value.legacyScopeMigrations,
+      ...(hasScopeFiles ? { scopeFiles, storageVersion: 2 as const } : {}),
       scopes: envelope.value.scopes,
     } satisfies ChatScopedEnvelope);
     void saveSettingsDebounced();
+  }
+
+  function uploadScopePayloadAsync(targetScopeKey: string, parsed: T, seq: number) {
+    const task = (async () => {
+      try {
+        const uploaded = await uploadChatScopeFile(options.field, targetScopeKey, parsed);
+        if (seq !== getChatScopeWriteSeq(options.field, targetScopeKey)) {
+          void deleteChatScopeFile(uploaded.path);
+          return;
+        }
+        const oldPath = envelope.value.scopeFiles?.[targetScopeKey]?.path;
+        envelope.value.scopeFiles = {
+          ...(envelope.value.scopeFiles ?? {}),
+          [targetScopeKey]: uploaded,
+        };
+        envelope.value.storageVersion = 2;
+        if (Object.prototype.hasOwnProperty.call(envelope.value.scopes, targetScopeKey)) {
+          const nextScopes = { ...envelope.value.scopes };
+          delete nextScopes[targetScopeKey];
+          envelope.value.scopes = nextScopes;
+        }
+        updateCachedChatScopePath(options.field, targetScopeKey, uploaded.path);
+        persistEnvelope();
+        if (oldPath && oldPath !== uploaded.path) {
+          void deleteChatScopeFile(oldPath);
+        }
+      } catch (error) {
+        if (seq !== getChatScopeWriteSeq(options.field, targetScopeKey)) return;
+        console.warn(`[tavern-phone] Scope file upload failed for ${options.field}/${targetScopeKey}, keeping inline:`, error);
+        envelope.value.scopes = {
+          ...envelope.value.scopes,
+          [targetScopeKey]: encodeScopePayload(parsed),
+        };
+        persistEnvelope();
+      }
+    })();
+    trackPendingChatScopeUpload(options.field, targetScopeKey, task);
   }
 
   function persistCurrentScope() {
     if (persistTimer !== null) window.clearTimeout(persistTimer);
     persistTimer = null;
     if (configError.value) return;
+    if (loading.value) return;
+    const currentKey = scopeKey.value;
+    const defaultData = options.createDefault();
     const parsed = parsePrettified(options.schema, klona(data.value));
+
+    if (_.isEqual(parsed, defaultData) && canUseChatScopedFileApi()) {
+      const hadInline = Object.prototype.hasOwnProperty.call(envelope.value.scopes, currentKey);
+      const oldFile = envelope.value.scopeFiles?.[currentKey];
+      deleteCachedChatScopeData(options.field, currentKey);
+      nextChatScopeWriteSeq(options.field, currentKey);
+      if (!hadInline && !oldFile) return;
+      if (hadInline) {
+        const nextScopes = { ...envelope.value.scopes };
+        delete nextScopes[currentKey];
+        envelope.value.scopes = nextScopes;
+      }
+      if (oldFile) {
+        const nextFiles = { ...(envelope.value.scopeFiles ?? {}) };
+        delete nextFiles[currentKey];
+        envelope.value.scopeFiles = Object.keys(nextFiles).length ? nextFiles : undefined;
+        void deleteChatScopeFile(oldFile.path);
+      }
+      persistEnvelope();
+      return;
+    }
+
+    setCachedChatScopeData(options.field, currentKey, parsed, currentKey, envelope.value.scopeFiles?.[currentKey]?.path);
+    const seq = nextChatScopeWriteSeq(options.field, currentKey);
+    if (canUseChatScopedFileApi()) {
+      chatScopedRevision += 1;
+      uploadScopePayloadAsync(currentKey, parsed, seq);
+      return;
+    }
+
     envelope.value.scopes = {
       ...envelope.value.scopes,
-      [scopeKey.value]: parsed,
+      [currentKey]: parsed,
     };
     persistEnvelope();
   }
 
   function schedulePersistCurrentScope() {
     if (persistTimer !== null) window.clearTimeout(persistTimer);
-    persistTimer = window.setTimeout(persistCurrentScope, 120);
+    persistTimer = window.setTimeout(persistCurrentScope, 180);
+  }
+
+  function needsInitialOrSwitchPersist(targetKey: string) {
+    if (loading.value || configError.value) return false;
+    if (Object.prototype.hasOwnProperty.call(envelope.value.scopes, targetKey)) return true;
+    if (!envelope.value.scopeFiles?.[targetKey] && !_.isEqual(data.value, options.createDefault())) return true;
+    return false;
   }
 
   function switchScope(nextScopeKey: string) {
@@ -334,10 +770,14 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     scopeKey.value = nextScopeKey;
     data.value = loadScopeData(nextScopeKey);
     hydrating.value = false;
-    persistCurrentScope();
+    if (needsInitialOrSwitchPersist(nextScopeKey)) {
+      persistCurrentScope();
+    }
   }
 
   function resetCurrentScope() {
+    loadToken += 1;
+    loading.value = false;
     hydrating.value = true;
     configError.value = '';
     rawConfig.value = undefined;
@@ -349,10 +789,19 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
   function inheritScope(source: string, target: string, transform: (data: T) => T = value => value) {
     if (source === target) return false;
     persistCurrentScope();
-    if (Object.hasOwn(envelope.value.scopes, target)) return false;
+    if (Object.hasOwn(envelope.value.scopes, target) || Object.hasOwn(envelope.value.scopeFiles ?? {}, target)) {
+      return false;
+    }
     const sourceData = getScopeData(source);
     if (!sourceData) return false;
-    envelope.value.scopes[target] = parsePrettified(options.schema, transform(klona(sourceData)));
+    const transformed = parsePrettified(options.schema, transform(klona(sourceData)));
+    setCachedChatScopeData(options.field, target, transformed, scopeKey.value);
+    const seq = nextChatScopeWriteSeq(options.field, target);
+    if (canUseChatScopedFileApi()) {
+      uploadScopePayloadAsync(target, transformed, seq);
+      return true;
+    }
+    envelope.value.scopes[target] = transformed;
     persistEnvelope();
     return true;
   }
@@ -365,7 +814,9 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     envelope.value = readChatScopedEnvelope(options.field, scopeKey.value);
     data.value = loadScopeData(scopeKey.value);
     hydrating.value = false;
-    persistCurrentScope();
+    if (needsInitialOrSwitchPersist(scopeKey.value)) {
+      persistCurrentScope();
+    }
   }
 
   watch(
@@ -380,7 +831,7 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
   const stopChatChanged = onTavernEvent('CHAT_CHANGED', () => {
     switchScope(getCurrentChatScopeKey());
   });
-  const liveDomain = { flush: persistCurrentScope, reload: rehydrateFromSettings };
+  const liveDomain = { field: options.field, flush: persistCurrentScope, reload: rehydrateFromSettings };
   liveScopedDomains.add(liveDomain);
   onScopeDispose(() => {
     liveScopedDomains.delete(liveDomain);
@@ -388,7 +839,9 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     stopChatChanged.stop();
   });
 
-  persistCurrentScope();
+  if (needsInitialOrSwitchPersist(scopeKey.value)) {
+    persistCurrentScope();
+  }
 
   return {
     configError,
@@ -396,6 +849,7 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     flushCurrentScope: persistCurrentScope,
     getScopeData,
     inheritScope,
+    loading,
     rawConfig,
     rehydrateFromSettings,
     resetCurrentScope,

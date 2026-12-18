@@ -1,4 +1,5 @@
 import { useExtrasStore } from '@/store/extras';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import type { ExtraBook, ExtraSummary } from '@/type/extra';
 
 export interface ExtrasSummaryEditorDraft {
@@ -37,7 +38,10 @@ export function useExtrasSummaryEditorSession(
   async function removeSummary(bookId: string, summaryId: string) {
     const summary = extras.getSummary(bookId, summaryId);
     const shouldDelete = await options.confirmDelete(
-      `要删除这条章节总结吗？${summary?.enabled ? '当前启用状态也会一并移除。' : ''}`,
+      appendReferenceDeletionWarning(
+        `要删除这条章节总结吗？${summary?.enabled ? '当前启用状态也会一并移除。' : ''}`,
+        [`extras:${bookId}:summary:${summaryId}`],
+      ),
     );
     if (!shouldDelete) return;
     extras.deleteSummary(bookId, summaryId);

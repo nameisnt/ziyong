@@ -1,4 +1,5 @@
 import { useSummaryStore } from '@/store/summary';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import type { SummaryBook } from '@/type/summary';
 
 export function useSummaryBookSession(options: {
@@ -34,7 +35,10 @@ export function useSummaryBookSession(options: {
   async function removeBook(bookId: string) {
     const book = summary.getBook(bookId);
     const shouldDelete = await options.confirmDelete(
-      `要删除总结集“${book?.title || '未命名总结集'}”吗？里面的条目也会一起删除。`,
+      appendReferenceDeletionWarning(
+        `要删除总结集“${book?.title || '未命名总结集'}”吗？里面的条目也会一起删除。`,
+        (book?.entries ?? []).map(entry => `summary:${bookId}:entry:${entry.id}`),
+      ),
     );
     if (!shouldDelete) return;
     summary.deleteBook(bookId);

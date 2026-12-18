@@ -11,12 +11,22 @@ import { SummaryScopeDataSchema } from '@/type/summary';
 import { TheaterScopeDataSchema } from '@/type/theater';
 import { ChatFloorBackupSchema } from '@/util/chatFloorBackup';
 
+const ChatScopedFileEntrySchema = z.object({
+  bytes: z.number().nonnegative(),
+  collections: z.number().nonnegative().default(0),
+  items: z.number().nonnegative().default(0),
+  path: z.string().min(1),
+  updatedAt: z.string().default(''),
+});
+
 function createEnvelopeSchema<T extends z.ZodTypeAny>(scopeSchema: T) {
   return z
     .object({
       __chatScoped: z.literal(true).default(true),
       legacyScopeMigrations: z.record(z.string(), z.string()).default({}),
+      scopeFiles: z.record(z.string(), ChatScopedFileEntrySchema).optional(),
       scopes: z.record(z.string(), scopeSchema).default({}),
+      storageVersion: z.literal(2).optional(),
     })
     .default({
       __chatScoped: true,

@@ -290,6 +290,7 @@ import type { GenerationTask } from '@/type/generationTask';
 import type { CharacterRef, DiaryEntryVersion } from '@/type/diary';
 import { resolveContentVersion } from '@/util/contentVersions';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { reportFailure } from '@/util/feedback';
 import { storeToRefs } from 'pinia';
 import { applyBaguWriteback } from '@/util/baguWriteback';
@@ -938,7 +939,10 @@ function openFailedDraft(draftId: string) {
 async function removeBook(bookId: string) {
   const book = diary.getBook(bookId);
   const shouldDelete = await phone.confirmNotice(
-    `要删除日记书架“${book?.title || '未命名书架'}”吗？里面的日记也会一起删除。`,
+    appendReferenceDeletionWarning(
+      `要删除日记书架“${book?.title || '未命名书架'}”吗？里面的日记也会一起删除。`,
+      (book?.entries ?? []).map(item => `diary:${bookId}:entry:${item.id}`),
+    ),
     {
       confirmLabel: '删除',
       kind: 'warning',
@@ -1677,10 +1681,12 @@ async function removeEntry(bookId: string, entryId: string) {
       versions: entry.versions,
       versionId,
       confirmNotice: phone.confirmNotice,
+      selectNoticeOption: phone.selectNoticeOption,
       entityLabel: '日记',
       confirmLabel: '删除版本',
-      confirmMessage: () => '要删除这篇日记的当前版本吗？',
+      confirmMessage: ({ index, total }) => `当前查看这篇日记的版本 ${index}/${total}，请选择要执行的操作：`,
       remove: () => diary.deleteEntryVersion(bookId, entryId, versionId),
+      keepOnly: () => diary.keepOnlyEntryVersion(bookId, entryId, versionId),
       activate: previous => {
         diary.activateEntryVersion(bookId, entryId, previous.id);
       },
@@ -1694,14 +1700,19 @@ async function removeEntry(bookId: string, entryId: string) {
       successMessage: '已删除该版本',
       notifySuccess: message => toastr.success(message),
     });
-    if (outcome.status === 'deleted') return;
+    if (outcome.status === 'deleted' || outcome.status === 'kept-only') return;
     if (outcome.status === 'rejected') toastr.warning('这是最后一个版本，请直接删除整篇日记');
     return;
   }
-  const shouldDelete = await phone.confirmNotice(`要删除日记“${entry?.title || '未命名日记'}”吗？`, {
-    confirmLabel: '删除',
-    kind: 'warning',
-  });
+  const shouldDelete = await phone.confirmNotice(
+    appendReferenceDeletionWarning(`要删除日记“${entry?.title || '未命名日记'}”吗？`, [
+      `diary:${bookId}:entry:${entryId}`,
+    ]),
+    {
+      confirmLabel: '删除',
+      kind: 'warning',
+    },
+  );
   if (!shouldDelete) return;
   diary.deleteEntry(bookId, entryId);
   const book = diary.getBook(bookId);

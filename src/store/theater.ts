@@ -7,6 +7,7 @@ import {
   activateContentVersion,
   appendContentVersion,
   deleteContentVersion,
+  keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
 import { validateInplace } from '@/util/zod';
@@ -205,6 +206,15 @@ export const useTheaterStore = defineStore('theater', () => {
     return activeVersion ? { activeVersion, entry } : null;
   }
 
+  function keepOnlyEntryVersion(entryId: string, versionId: string) {
+    const entry = getEntry(entryId);
+    if (!entry) return null;
+    const kept = keepOnlyContentVersion(entry, versionId, () => applyEntryVersion(entry), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('theater', [entryId, removedId]),
+    });
+    return kept ? { activeVersion: kept.keptVersion, entry } : null;
+  }
+
   function splitEntryVersion(entryId: string, versionId: string) {
     const entry = getEntry(entryId);
     const version = entry?.versions.find(item => item.id === versionId);
@@ -281,6 +291,7 @@ export const useTheaterStore = defineStore('theater', () => {
     data,
     deleteEntry,
     deleteEntryVersion,
+    keepOnlyEntryVersion,
     deleteFailedDraft,
     entries,
     failedDrafts,

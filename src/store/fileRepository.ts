@@ -2,7 +2,7 @@ import type { PluginPresetRecord } from '@/apps/preset-manager/pluginPreset';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { usePluginPresetStore } from '@/store/pluginPresets';
 import { getEmbeddedPluginPresets, PhoneBackupSchema, type PhoneBackup } from '@/type/backup';
-import { applyPhoneBackup, buildPhoneBackup } from '@/util/backup';
+import { applyPhoneBackup, buildHydratedPhoneBackup } from '@/util/backup';
 import { cancelIdleTask, type IdleTaskHandle, scheduleIdleTask } from '@/util/idleTask';
 import { onTavernEvent } from '@/util/runtime';
 import { parsePrettified } from '@/util/zod';
@@ -270,7 +270,7 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       await initialize();
       const snapshotReferences = captureTrackedDataReferences();
       const presetStore = usePluginPresetStore();
-      const backup = buildPhoneBackup();
+      const backup = await buildHydratedPhoneBackup();
       const pluginPresets = await presetStore.exportBackupRecords();
       const checksum = await checksumText(JSON.stringify({ data: backup.data, pluginPresets }));
       const latest = snapshots.value[0];

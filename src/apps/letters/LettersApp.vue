@@ -143,7 +143,7 @@
       :regenerate-handler="regenerateFailedDraft"
       :reasoning="activeFailedDraft.generationRecord?.reasoning || ''"
       :source-label="activeFailedDraft.source.label"
-      title="修复解析失败草稿"
+      title="修复解析失败草稿"
       @delete="removeFailedDraft(activeFailedDraft.id)"
       @reparse="reparseFailedDraft"
       @update:reasoning="updateGenerationRecordReasoning(activeFailedDraft, $event)"
@@ -196,6 +196,7 @@ import { usePreviewDraftPersistence } from '@/util/previewDrafts';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { resolveContentVersion } from '@/util/contentVersions';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { useInvalidRouteFallback } from '@/util/routeFallback';
 import { updateGenerationRecordReasoning } from '@/util/generationReasoning';
 import { storeToRefs } from 'pinia';
@@ -699,9 +700,11 @@ async function removeLetterVersion(versionId: string) {
     versions: entry.versions,
     versionId,
     confirmNotice: phone.confirmNotice,
+    selectNoticeOption: phone.selectNoticeOption,
     entityLabel: '书信',
     note: '只会删除这个版本。',
     remove: () => letters.deleteEntryVersion(book.id, entry.id, versionId),
+    keepOnly: () => letters.keepOnlyEntryVersion(book.id, entry.id, versionId),
     activate: previous => {
       letters.activateEntryVersion(book.id, entry.id, previous.id);
     },
@@ -840,7 +843,10 @@ async function removeEntry(bookId: string, entryId: string) {
     return;
   }
   const shouldDelete = await phone.confirmNotice(
-    `要删除信件“${entry?.title || '未命名信件'}”的最后一个版本吗？删除后这封信也会移除。`,
+    appendReferenceDeletionWarning(
+      `要删除信件“${entry?.title || '未命名信件'}”的最后一个版本吗？删除后这封信也会移除。`,
+      [`letters:${bookId}:entry:${entryId}`],
+    ),
     {
       confirmLabel: '删除',
       kind: 'warning',

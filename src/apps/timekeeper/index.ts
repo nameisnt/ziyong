@@ -16,6 +16,7 @@ export default definePhoneApp({
   backupDomains: [
     {
       category: 'configuration',
+      field: timekeeperField,
       key: 'timekeeper',
       exportData: currentScopeKey =>
         readChatScopedEnvelope(timekeeperField, currentScopeKey || getCurrentChatScopeKey()),

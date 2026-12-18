@@ -6,8 +6,10 @@ import {
 import {
   getChatScopedRevision,
   getCurrentChatScopeKey,
+  getEffectiveScopeDataSync,
   getLegacyNoChatScopeKeys,
   isPlaceholderChatScopeKey,
+  listEnvelopeScopeKeys,
   normalizeChatScopeId,
   readChatScopedEnvelope,
 } from '@/store/chatScoped';
@@ -82,9 +84,31 @@ export function createChatArchiveDomainReader() {
   }));
   const domainCache = new Map<string, ChatArchiveDomain[]>();
 
+  const collectProviderScope = (
+    envelope: ReturnType<typeof readChatScopedEnvelope>,
+    provider: ReturnType<typeof getArchiveProviders>[number],
+    scopeKey: string,
+  ) => {
+    const syncData = getEffectiveScopeDataSync(provider.field, envelope, scopeKey);
+    if (typeof syncData !== 'undefined') {
+      return provider.collect(syncData, { currentScopeKey, scopeKey });
+    }
+    const fileEntry = envelope.scopeFiles?.[scopeKey];
+    if (fileEntry && (fileEntry.collections || fileEntry.items)) {
+      const emptyMeta = provider.collect(undefined, { currentScopeKey, scopeKey });
+      return {
+        ...emptyMeta,
+        collections: fileEntry.collections,
+        entries: [],
+        items: fileEntry.items,
+      };
+    }
+    return provider.collect(undefined, { currentScopeKey, scopeKey });
+  };
+
   const collectDomains = (scopeKey: string) =>
     snapshots
-      .map(({ envelope, provider }) => provider.collect(envelope.scopes[scopeKey], { currentScopeKey, scopeKey }))
+      .map(({ envelope, provider }) => collectProviderScope(envelope, provider, scopeKey))
       .filter(domain => domain.collections || domain.items);
 
   const getDomains = (scopeKey: string) => {
@@ -105,8 +129,8 @@ export function createChatArchiveDomainReader() {
   const getUsedScopes = () => {
     const used = new Map<string, ChatScopeRef>();
     snapshots.forEach(({ envelope, provider }) => {
-      Object.entries(envelope.scopes).forEach(([scopeKey, raw]) => {
-        const domain = provider.collect(raw, { currentScopeKey, scopeKey });
+      listEnvelopeScopeKeys(envelope).forEach(scopeKey => {
+        const domain = collectProviderScope(envelope, provider, scopeKey);
         if (domain.collections || domain.items) {
           used.set(scopeKey, parseChatScopeKey(scopeKey));
         }

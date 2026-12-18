@@ -1,0 +1,366 @@
+import { decodeScopePayload, encodeScopePayload } from '@/util/scopeStorageCodec';
+// eslint-disable-next-line import-x/no-nodejs-modules
+import { getRequestHeaders } from '@sillytavern/script';
+import { klona } from 'klona';
+
+export interface ChatScopedFileEntry {
+  bytes: number;
+  collections: number;
+  items: number;
+  path: string;
+  updatedAt: string;
+}
+
+interface CachedScopeRecord {
+  data: unknown;
+  field: string;
+  lastUsedAt: number;
+  scopeKey: string;
+  sourcePath?: string;
+}
+
+const MAX_CACHED_SCOPES = 32;
+const scopeCache = new Map<string, CachedScopeRecord>();
+const inFlightLoads = new Map<string, Promise<unknown>>();
+const writeSeqMap = new Map<string, number>();
+const pendingUploads = new Map<string, Promise<void>>();
+let cacheClock = 0;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function cacheId(field: string, scopeKey: string) {
+  return `${field}\0${scopeKey}`;
+}
+
+export function normalizeScopeFilePath(path: string) {
+  return String(path || '').replace(/^\/+/, '');
+}
+
+function fnv1aHex(input: string) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function domainSlugFromField(field: string) {
+  const stripped = field.replace(/^sillytavern_phone_/u, '');
+  const slug = stripped.replace(/[^a-zA-Z0-9_-]+/gu, '-').replace(/^-+|-+$/gu, '').toLowerCase();
+  return slug || 'scope';
+}
+
+export function buildChatScopeFileName(field: string, scopeKey: string) {
+  const slug = domainSlugFromField(field);
+  const hash = fnv1aHex(scopeKey);
+  const revision = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `phone-scope-${slug}-${hash}-${revision}.json`;
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function isChatScopedFileEntry(value: unknown): value is ChatScopedFileEntry {
+  return (
+    isRecord(value) &&
+    typeof value.path === 'string' &&
+    value.path.trim().length > 0 &&
+    typeof value.bytes === 'number' &&
+    Number.isFinite(value.bytes)
+  );
+}
+
+export function summarizeChatScopePayload(raw: unknown): { collections: number; items: number } {
+  if (!isRecord(raw)) return { collections: 0, items: 0 };
+
+  if (Array.isArray(raw.books)) {
+    const items = raw.books.reduce((sum, book) => {
+      if (!isRecord(book)) return sum;
+      if (Array.isArray(book.chapters)) {
+        return sum + book.chapters.length + (Array.isArray(book.summaries) ? book.summaries.length : 0);
+      }
+      if (Array.isArray(book.entries)) return sum + book.entries.length;
+      return sum;
+    }, 0);
+    return { collections: raw.books.length, items };
+  }
+
+  if (Array.isArray(raw.boards)) {
+    const items = raw.boards.reduce(
+      (sum, board) => sum + (isRecord(board) && Array.isArray(board.threads) ? board.threads.length : 0),
+      0,
+    );
+    return { collections: raw.boards.length, items };
+  }
+
+  if (Array.isArray(raw.entries)) {
+    return { collections: 0, items: raw.entries.length };
+  }
+
+  if (Array.isArray(raw.drafts)) {
+    return { collections: 0, items: raw.drafts.length };
+  }
+
+  if (Array.isArray(raw.tasks)) {
+    return { collections: 0, items: raw.tasks.length };
+  }
+
+  if (Array.isArray(raw.nodes) || Array.isArray(raw.edges)) {
+    const nodes = Array.isArray(raw.nodes) ? raw.nodes.length : 0;
+    const edges = Array.isArray(raw.edges) ? raw.edges.length : 0;
+    return { collections: nodes || edges ? 1 : 0, items: nodes + edges };
+  }
+
+  if (Array.isArray(raw.workflows)) {
+    return { collections: raw.workflows.length, items: raw.workflows.length };
+  }
+
+  if (isRecord(raw.apps)) {
+    let collections = 0;
+    let items = 0;
+    Object.values(raw.apps).forEach(appScope => {
+      if (!isRecord(appScope)) return;
+      const appEntries = Array.isArray(appScope.entries) ? appScope.entries.length : 0;
+      const appDrafts = Array.isArray(appScope.failedDrafts) ? appScope.failedDrafts.length : 0;
+      if (appEntries || appDrafts) {
+        collections += 1;
+        items += appEntries + appDrafts;
+      }
+    });
+    return { collections, items };
+  }
+
+  const keys = Object.keys(raw).filter(key => key !== 'failedDrafts');
+  const failedDrafts = Array.isArray(raw.failedDrafts) ? raw.failedDrafts.length : 0;
+  if (failedDrafts) return { collections: 0, items: failedDrafts };
+  let totalItems = 0;
+  keys.forEach(key => {
+    const val = raw[key];
+    if (Array.isArray(val)) totalItems += val.length;
+    else if (isRecord(val) && Object.keys(val).length > 0) totalItems += 1;
+  });
+  return { collections: 0, items: totalItems };
+}
+
+export function canUseChatScopedFileApi() {
+  return typeof fetch === 'function' && typeof getRequestHeaders === 'function';
+}
+
+function evictLruIfNeeded(pinnedScopeKey?: string) {
+  if (scopeCache.size <= MAX_CACHED_SCOPES) return;
+  const candidates = [...scopeCache.entries()]
+    .filter(([, record]) => !pinnedScopeKey || record.scopeKey !== pinnedScopeKey)
+    .sort((left, right) => left[1].lastUsedAt - right[1].lastUsedAt);
+  while (scopeCache.size > MAX_CACHED_SCOPES && candidates.length) {
+    const oldest = candidates.shift();
+    if (oldest) scopeCache.delete(oldest[0]);
+  }
+}
+
+export function hasCachedChatScopeData(field: string, scopeKey: string) {
+  return scopeCache.has(cacheId(field, scopeKey));
+}
+
+export function getCachedChatScopeData(field: string, scopeKey: string, expectedPath?: string) {
+  const record = scopeCache.get(cacheId(field, scopeKey));
+  if (!record) return undefined;
+  if (expectedPath && record.sourcePath && normalizeScopeFilePath(record.sourcePath) !== normalizeScopeFilePath(expectedPath)) {
+    return undefined;
+  }
+  cacheClock += 1;
+  record.lastUsedAt = cacheClock;
+  return record.data;
+}
+
+export function setCachedChatScopeData(
+  field: string,
+  scopeKey: string,
+  data: unknown,
+  pinnedScopeKey?: string,
+  sourcePath?: string,
+) {
+  cacheClock += 1;
+  scopeCache.set(cacheId(field, scopeKey), {
+    data: klona(data),
+    field,
+    lastUsedAt: cacheClock,
+    scopeKey,
+    sourcePath: sourcePath ? normalizeScopeFilePath(sourcePath) : undefined,
+  });
+  evictLruIfNeeded(pinnedScopeKey);
+}
+
+export function updateCachedChatScopePath(field: string, scopeKey: string, sourcePath: string) {
+  const record = scopeCache.get(cacheId(field, scopeKey));
+  if (record) record.sourcePath = normalizeScopeFilePath(sourcePath);
+}
+
+export function isScopeValueEffectivelyEmpty(raw: unknown): boolean {
+  if (raw === null || typeof raw === 'undefined') return true;
+  if (typeof raw === 'string') return raw.length === 0;
+  if (typeof raw === 'number') return raw === 0;
+  if (typeof raw === 'boolean') return raw === false;
+  if (Array.isArray(raw)) return raw.length === 0;
+  if (!isRecord(raw)) return false;
+  return Object.values(raw).every(value => isScopeValueEffectivelyEmpty(value));
+}
+
+export function deleteCachedChatScopeData(field: string, scopeKey: string) {
+  scopeCache.delete(cacheId(field, scopeKey));
+}
+
+export function deleteCachedChatScopeField(field: string) {
+  for (const [key, record] of scopeCache.entries()) {
+    if (record.field === field) scopeCache.delete(key);
+  }
+}
+
+export function deleteCachedChatScopeKeys(scopeKeys: Iterable<string>) {
+  const targetSet = new Set(scopeKeys);
+  if (!targetSet.size) return;
+  for (const [key, record] of scopeCache.entries()) {
+    if (targetSet.has(record.scopeKey)) scopeCache.delete(key);
+  }
+}
+
+export function renameCachedChatScopeKeys(sourceScopeKeys: readonly string[], targetScopeKey: string) {
+  const sourceSet = new Set(sourceScopeKeys.filter(key => key !== targetScopeKey));
+  if (!sourceSet.size) return;
+  const entries = [...scopeCache.entries()];
+  for (const [key, record] of entries) {
+    if (!sourceSet.has(record.scopeKey)) continue;
+    scopeCache.delete(key);
+    setCachedChatScopeData(record.field, targetScopeKey, record.data, targetScopeKey);
+  }
+}
+
+export function clearAllCachedChatScopeData() {
+  scopeCache.clear();
+  inFlightLoads.clear();
+}
+
+export function nextChatScopeWriteSeq(field: string, scopeKey: string) {
+  const id = cacheId(field, scopeKey);
+  const next = (writeSeqMap.get(id) ?? 0) + 1;
+  writeSeqMap.set(id, next);
+  return next;
+}
+
+export function getChatScopeWriteSeq(field: string, scopeKey: string) {
+  return writeSeqMap.get(cacheId(field, scopeKey)) ?? 0;
+}
+
+export function trackPendingChatScopeUpload(field: string, scopeKey: string, task: Promise<void>) {
+  const id = cacheId(field, scopeKey);
+  const wrapped = task.finally(() => {
+    if (pendingUploads.get(id) === wrapped) {
+      pendingUploads.delete(id);
+    }
+  });
+  pendingUploads.set(id, wrapped);
+  return wrapped;
+}
+
+export async function flushAllChatScopeFileUploads() {
+  const tasks = [...pendingUploads.values()];
+  if (!tasks.length) return;
+  await Promise.allSettled(tasks);
+}
+
+export async function uploadChatScopeFile(
+  field: string,
+  scopeKey: string,
+  scopeData: unknown,
+): Promise<ChatScopedFileEntry> {
+  if (!canUseChatScopedFileApi()) {
+    throw new Error('当前环境不支持聊天作用域文件上传');
+  }
+  const encoded = encodeScopePayload(scopeData);
+  const serialized = JSON.stringify(encoded);
+  const bytes = new TextEncoder().encode(serialized);
+  const fileName = buildChatScopeFileName(field, scopeKey);
+  const response = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: getRequestHeaders(),
+    body: JSON.stringify({
+      name: fileName,
+      data: bytesToBase64(bytes),
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`聊天数据文件写入失败（${field}）：HTTP ${response.status}`);
+  }
+  const result = (await response.json().catch(() => ({}))) as { path?: string };
+  const summary = summarizeChatScopePayload(scopeData);
+  return {
+    bytes: bytes.byteLength,
+    collections: summary.collections,
+    items: summary.items,
+    path: normalizeScopeFilePath(result.path || `user/files/${fileName}`),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function readChatScopeFile(path: string): Promise<unknown> {
+  const normalized = normalizeScopeFilePath(path);
+  if (!normalized) throw new Error('聊天数据文件路径为空');
+  const response = await fetch(`/${normalized}`, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`聊天数据文件读取失败（${normalized}）：HTTP ${response.status}`);
+  }
+  const raw = await response.json();
+  return decodeScopePayload(raw);
+}
+
+export async function deleteChatScopeFile(path: string): Promise<void> {
+  const normalized = normalizeScopeFilePath(path);
+  if (!normalized || !canUseChatScopedFileApi()) return;
+  try {
+    const response = await fetch('/api/files/delete', {
+      method: 'POST',
+      headers: getRequestHeaders(),
+      body: JSON.stringify({ path: normalized }),
+    });
+    if (!response.ok && response.status !== 404) {
+      console.warn(`[tavern-phone] Failed to delete stale scope file ${normalized}: HTTP ${response.status}`);
+    }
+  } catch (error) {
+    // 清理旧版本文件属于尽力而为的垃圾回收，不影响已提交的新版本数据。
+    console.warn(`[tavern-phone] Failed to delete stale scope file ${normalized}:`, error);
+  }
+}
+
+export async function loadChatScopeFileCached(
+  field: string,
+  scopeKey: string,
+  entry: ChatScopedFileEntry,
+  pinnedScopeKey?: string,
+): Promise<unknown> {
+  const cached = getCachedChatScopeData(field, scopeKey, entry.path);
+  if (typeof cached !== 'undefined') {
+    return cached;
+  }
+  const normalizedPath = normalizeScopeFilePath(entry.path);
+  const key = `${field}\0${scopeKey}\0${normalizedPath}`;
+  const existing = inFlightLoads.get(key);
+  if (existing) return existing;
+  const loader = readChatScopeFile(entry.path)
+    .then(decoded => {
+      setCachedChatScopeData(field, scopeKey, decoded, pinnedScopeKey, normalizedPath);
+      return decoded;
+    })
+    .finally(() => {
+      if (inFlightLoads.get(key) === loader) inFlightLoads.delete(key);
+    });
+  inFlightLoads.set(key, loader);
+  return loader;
+}

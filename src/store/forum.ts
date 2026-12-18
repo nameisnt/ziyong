@@ -13,6 +13,7 @@ import {
   activateContentVersion,
   appendContentVersion,
   deleteContentVersion,
+  keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
 import { validateInplace } from '@/util/zod';
@@ -253,6 +254,16 @@ export const useForumStore = defineStore('forum', () => {
     return activeVersion ? { activeVersion, thread } : null;
   }
 
+  function keepOnlyThreadVersion(boardId: string, threadId: string, versionId: string) {
+    const board = getBoard(boardId);
+    const thread = getThread(boardId, threadId);
+    if (!board || !thread) return null;
+    const kept = keepOnlyContentVersion(thread, versionId, () => applyThreadVersion(thread, board), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('forum', [threadId, removedId]),
+    });
+    return kept ? { activeVersion: kept.keptVersion, thread } : null;
+  }
+
   function deleteThread(boardId: string, threadId: string) {
     const board = getBoard(boardId);
     if (!board) return;
@@ -395,6 +406,7 @@ export const useForumStore = defineStore('forum', () => {
     deleteReply,
     deleteThread,
     deleteThreadVersion,
+    keepOnlyThreadVersion,
     ensureBoard,
     failedDrafts,
     findBoardByName,

@@ -943,7 +943,7 @@ export async function generateContent<TConfig, TResult, TSaveResult = { entityId
       const cleanedOutput = normalizeAndCleanGenerationResult(result);
       const rawOutput = cleanedOutput.originalOutput;
       const parseInput = cleanedOutput.content;
-      if (cleanedOutput.reasoning) {
+      if (cleanedOutput.reasoning && useSettingsStore().settings.generation.saveReasoning) {
         generationRecord.reasoning = cleanSavedGenerationReasoning(cleanedOutput.reasoning);
       }
       options.lifecycle?.onRawOutput?.(rawOutput);

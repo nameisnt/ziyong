@@ -84,3 +84,21 @@ export function deleteContentVersion<TVersion extends ContentVersionBase>(
   syncFromVersion(state.activeVersion);
   return state.activeVersion;
 }
+
+/** 仅保留指定版本，删除其余所有版本；找不到或原本只有一个版本时返回 null。 */
+export function keepOnlyContentVersion<TVersion extends ContentVersionBase>(
+  holder: VersionedContentHolder<TVersion>,
+  keepVersionId: string,
+  syncFromVersion: (version: TVersion) => void,
+  options: DeleteVersionOptions = {},
+): { keptVersion: TVersion; removedCount: number } | null {
+  if (holder.versions.length <= 1) return null;
+  const kept = holder.versions.find(item => item.id === keepVersionId);
+  if (!kept) return null;
+  const removed = holder.versions.filter(item => item.id !== keepVersionId);
+  removed.forEach(item => options.onVersionRemoved?.(item.id));
+  holder.versions = [kept];
+  holder.activeVersionId = kept.id;
+  syncFromVersion(kept);
+  return { keptVersion: kept, removedCount: removed.length };
+}

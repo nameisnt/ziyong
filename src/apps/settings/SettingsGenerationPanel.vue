@@ -90,6 +90,15 @@
       <div class="pc-settings-list">
         <div class="pc-setting-row">
           <strong
+            >保存思维链 <InfoHint text="默认开启；关闭后新生成的内容不再保存思维链，只保留正文和重新生成参数，可节省存储空间。"
+          /></strong>
+          <label class="pc-toggle">
+            <input v-model="settings.generation.saveReasoning" type="checkbox" aria-label="保存思维链" />
+            <span aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="pc-setting-row">
+          <strong
             >解析前清理思维链 <InfoHint text="按最后一个结束标签移除它及其之前的内容，原始输出仍保存在生成记录中。"
           /></strong>
           <label class="pc-toggle">

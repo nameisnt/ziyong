@@ -182,6 +182,7 @@ export default definePhoneApp({
   backupDomains: [
     {
       category: 'content',
+      field: relationshipField,
       key: 'relationships',
       exportData: currentScopeKey =>
         readChatScopedEnvelope(relationshipField, currentScopeKey || getCurrentChatScopeKey()),

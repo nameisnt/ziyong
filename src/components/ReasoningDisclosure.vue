@@ -5,9 +5,14 @@
       <span class="pc-reasoning-label">{{ t`思维链` }}</span>
     </summary>
     <div v-if="editable" class="pc-reasoning-actions">
-      <button v-if="!editing" class="pc-soft-btn compact" type="button" @click="beginEdit">
-        {{ t`编辑` }}
-      </button>
+      <template v-if="!editing">
+        <button class="pc-soft-btn compact" type="button" @click="beginEdit">
+          {{ t`编辑` }}
+        </button>
+        <button class="pc-soft-btn compact danger" type="button" @click="requestDelete">
+          {{ t`删除思维链` }}
+        </button>
+      </template>
       <template v-else>
         <button class="pc-soft-btn compact" type="button" :disabled="!draft" @click="draft = ''">
           {{ t`清空` }}
@@ -32,6 +37,7 @@
 </template>
 
 <script setup lang="ts">
+import { usePhoneStore } from '@/store/phone';
 import { cleanSavedGenerationReasoning } from '@/util/generationReasoning';
 import { renderMarkdown } from '@/util/markdown';
 
@@ -76,6 +82,18 @@ function applyEdit() {
   draft.value = cleanSavedGenerationReasoning(draft.value);
   emit('update:content', draft.value);
   editing.value = false;
+}
+
+async function requestDelete() {
+  const confirmed = await usePhoneStore().confirmNotice('确定删除这条内容的思维链？正文与重新生成参数不会受影响。', {
+    confirmLabel: '删除思维链',
+    kind: 'warning',
+    title: '删除思维链',
+  });
+  if (!confirmed) return;
+  draft.value = '';
+  editing.value = false;
+  emit('update:content', '');
 }
 </script>
 

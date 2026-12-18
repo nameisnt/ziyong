@@ -28,6 +28,7 @@ export default definePhoneApp({
   backupDomains: [
     {
       category: 'configuration',
+      field: 'sillytavern_phone_workbench',
       key: 'workbench',
       exportData: currentScopeKey =>
         readChatScopedEnvelope('sillytavern_phone_workbench', currentScopeKey || getCurrentChatScopeKey()),

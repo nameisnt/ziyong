@@ -29,7 +29,8 @@ async function loadChatScopeRename() {
        const parseChatScopeKey = value => {
          const [kind, ownerId, marker, chatId] = value.split(':');
          return { kind: marker === 'chat' ? kind : 'unknown', ownerId, chatId: chatId || '' };
-       };`,
+       };
+       const renameCachedChatScopeKeys = () => {};`,
     )
     .replace(
       "import { getOptionalGlobalValue } from '@/util/runtime';",

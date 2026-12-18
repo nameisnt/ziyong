@@ -270,6 +270,7 @@ import { createHiddenGenerationRecord, resolveHiddenGenerationReplay } from '@/u
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { resolveContentVersion } from '@/util/contentVersions';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
+import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { completePreviewSave } from '@/util/previewSave';
 import { completeFailedDraftReparse, readFailedDraftTarget } from '@/util/failedDraftReparse';
 import { usePreviewDraftPersistence } from '@/util/previewDrafts';
@@ -943,9 +944,11 @@ async function removeTheaterVersion(versionId: string) {
     versions: entry.versions,
     versionId,
     confirmNotice: phone.confirmNotice,
+    selectNoticeOption: phone.selectNoticeOption,
     entityLabel: '小剧场',
     note: '只会删除这个版本。',
     remove: () => theater.deleteEntryVersion(entry.id, versionId),
+    keepOnly: () => theater.keepOnlyEntryVersion(entry.id, versionId),
     activate: previous => {
       theater.activateEntryVersion(entry.id, previous.id);
     },
@@ -1348,7 +1351,10 @@ async function removeEntry(entryId: string) {
     return;
   }
   const shouldDelete = await phone.confirmNotice(
-    `要删除小剧场“${entry?.title || '未命名条目'}”的最后一个版本吗？删除后这条记录也会移除。`,
+    appendReferenceDeletionWarning(
+      `要删除小剧场“${entry?.title || '未命名条目'}”的最后一个版本吗？删除后这条记录也会移除。`,
+      [`theater:entry:${entryId}`],
+    ),
     {
       confirmLabel: '删除',
       kind: 'warning',
