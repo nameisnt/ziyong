@@ -1,6 +1,6 @@
 <template>
   <div class="pc-theater-mixed-content">
-    <template v-for="(segment, index) in segments" :key="`${segment.kind}:${index}`">
+    <template v-for="(segment, index) in renderedSegments" :key="`${segment.kind}:${index}`">
       <FrontendFrame
         v-if="segment.kind === 'html'"
         document-flow
@@ -19,7 +19,7 @@
       <article
         v-else
         class="pc-detail-content pc-rendered-markdown pc-theater-text-segment"
-        v-html="renderMarkdown(formatReaderContent(segment.content, settings.reader))"
+        v-html="segment.html"
       ></article>
       <!-- eslint-enable vue/no-v-html -->
     </template>
@@ -41,6 +41,13 @@ const props = withDefaults(
 defineEmits<{ 'navigate-blocked': []; 'reader-tap': [] }>();
 const { settings } = storeToRefs(useSettingsStore());
 const segments = computed(() => parseTheaterContentSegments(props.content));
+const renderedSegments = computed(() =>
+  segments.value.map(segment =>
+    segment.kind === 'html'
+      ? { ...segment, html: '' }
+      : { ...segment, html: renderMarkdown(formatReaderContent(segment.content, settings.value.reader)) },
+  ),
+);
 </script>
 
 <style scoped>

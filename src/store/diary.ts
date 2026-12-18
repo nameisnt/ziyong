@@ -105,7 +105,7 @@ export const useDiaryStore = defineStore('diary', () => {
   watch(data, () => {
     normalizeDirectoryOrders();
     normalizeEntryVersions();
-  }, { deep: true, immediate: true });
+  }, { deep: false, flush: 'sync', immediate: true });
 
   function getNextDirectoryOrder(book: DiaryBook) {
     return book.entries.reduce((maximum, entry) => Math.max(maximum, entry.directoryOrder ?? 0), 0) + 1;

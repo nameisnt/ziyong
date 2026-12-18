@@ -126,6 +126,9 @@ async function loadChatScopedDomain(settings, saveCalls) {
     };
     const ref = value => ({ value });
     const shallowRef = ref;
+    const customRef = factory => factory(() => {}, () => {});
+    const markRaw = value => value;
+    const toRaw = value => value;
     const computed = getter => ({ get value() { return getter(); } });
     const watch = () => {};
     const onScopeDispose = () => {};

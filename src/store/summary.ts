@@ -102,7 +102,7 @@ export const useSummaryStore = defineStore('summary', () => {
       normalizeDirectoryOrders();
       normalizeEntryVersions();
     },
-    { deep: true, immediate: true },
+    { deep: false, flush: 'sync', immediate: true },
   );
 
   function getNextDirectoryOrder(book: SummaryBook) {

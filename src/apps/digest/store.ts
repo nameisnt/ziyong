@@ -68,7 +68,7 @@ export const useDigestStore = defineStore('digest', () => {
     }
   }
 
-  watch(data, normalizeDirectoryOrders, { deep: true, immediate: true });
+  watch(data, normalizeDirectoryOrders, { deep: false, flush: 'sync', immediate: true });
 
   const entries = computed(() =>
     [...data.value.entries].sort(

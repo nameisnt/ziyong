@@ -1233,9 +1233,8 @@ function formatReaderBody(value: string) {
   min-width: 0;
   max-width: 100%;
   border: 1px solid var(--pc-border);
-  background: color-mix(in srgb, var(--pc-surface) 72%, transparent 28%);
+  background: color-mix(in srgb, var(--pc-surface-strong) 92%, transparent 8%);
   border-radius: min(var(--pc-card-radius), 8px);
-  backdrop-filter: blur(12px);
 }
 
 .pc-error-card,
@@ -1288,6 +1287,8 @@ function formatReaderBody(value: string) {
 
 .pc-message-card {
   padding: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 .pc-rule-panel {

@@ -187,10 +187,11 @@ export function setCachedChatScopeData(
   data: unknown,
   pinnedScopeKey?: string,
   sourcePath?: string,
+  options?: { clone?: boolean },
 ) {
   cacheClock += 1;
   scopeCache.set(cacheId(field, scopeKey), {
-    data: klona(data),
+    data: options?.clone === false ? data : klona(data),
     field,
     lastUsedAt: cacheClock,
     scopeKey,
@@ -355,7 +356,7 @@ export async function loadChatScopeFileCached(
   if (existing) return existing;
   const loader = readChatScopeFile(entry.path)
     .then(decoded => {
-      setCachedChatScopeData(field, scopeKey, decoded, pinnedScopeKey, normalizedPath);
+      setCachedChatScopeData(field, scopeKey, decoded, pinnedScopeKey, normalizedPath, { clone: false });
       return decoded;
     })
     .finally(() => {

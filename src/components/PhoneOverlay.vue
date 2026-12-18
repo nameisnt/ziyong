@@ -104,6 +104,7 @@ import { getRegisteredPhoneAppComponent } from '@/core/appRegistry';
 import type { PhoneAppDefinition } from '@/data/apps';
 import { APP_SVG_STROKE_PROFILES } from '@/data/appSvgIcons';
 import { getPaperTexture } from '@/data/paperTextures';
+import { flushPendingChatScopedDomains } from '@/store/chatScoped';
 import { useFileRepositoryStore } from '@/store/fileRepository';
 import { usePhoneStore } from '@/store/phone';
 import { getCustomFontFamily, useSettingsStore } from '@/store/settings';
@@ -309,12 +310,27 @@ watch(isOpen, async nextIsOpen => {
   window.__sillytavernPhoneSyncNativeLauncher__?.();
 });
 
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    flushPendingChatScopedDomains();
+  }
+}
+
+function handlePageHide() {
+  flushPendingChatScopedDomains();
+}
+
 onMounted(() => {
   syncPositionFromSettings();
   fileRepository.startAutoSnapshots();
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('pagehide', handlePageHide);
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  window.removeEventListener('pagehide', handlePageHide);
+  flushPendingChatScopedDomains();
   fileRepository.stopAutoSnapshots();
 });
 </script>

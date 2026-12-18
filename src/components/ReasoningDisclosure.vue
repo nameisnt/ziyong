@@ -1,6 +1,11 @@
 <template>
-  <details v-if="content.trim() || editing" class="pc-reasoning-disclosure">
-    <summary :title="t`展开或折叠思维链`">
+  <details
+    v-if="content.trim() || editing"
+    ref="detailsRef"
+    class="pc-reasoning-disclosure"
+    @toggle="onToggle"
+  >
+    <summary :title="t`展开或折叠思维链`" @click="onSummaryClick">
       <span aria-hidden="true">◇ ◇ ◇ ◇ ◇ ◇</span>
       <span class="pc-reasoning-label">{{ t`思维链` }}</span>
       <button
@@ -14,7 +19,7 @@
         <i class="fa-solid fa-trash-can"></i>
       </button>
     </summary>
-    <div v-if="editable" class="pc-reasoning-actions">
+    <div v-if="editable && (isOpen || editing)" class="pc-reasoning-actions">
       <template v-if="!editing">
         <button class="pc-soft-btn compact" type="button" @click="beginEdit">
           {{ t`编辑` }}
@@ -38,7 +43,7 @@
       class="pc-area pc-area-multiline pc-reasoning-editor"
       :placeholder="t`可以修改或清空本次生成的思维链。`"
     ></textarea>
-    <template v-else>
+    <template v-else-if="isOpen">
       <!-- renderMarkdown 会转义原始 HTML/XML，只保留安全的基础 Markdown 显示。 -->
       <!-- eslint-disable-next-line vue/no-v-html -->
       <div class="pc-reasoning-body" v-html="renderedContent"></div>
@@ -63,11 +68,27 @@ const emit = defineEmits<{
   'update:content': [value: string];
 }>();
 
+const detailsRef = ref<HTMLDetailsElement | null>(null);
 const draft = ref(props.content);
 const editing = ref(false);
 const editorRef = ref<HTMLTextAreaElement | null>(null);
+const isOpen = ref(false);
 
-const renderedContent = computed(() => renderMarkdown(props.content));
+// 折叠态不解析也不挂载数千字思维链的 Markdown DOM，展开时按需渲染；
+// 在 summary click 同步预测下一个 open 状态，既保留原生同步开合又先排队 Vue 渲染。
+const renderedContent = computed(() => (isOpen.value && !editing.value ? renderMarkdown(props.content) : ''));
+
+function onSummaryClick() {
+  if (editing.value) return;
+  isOpen.value = !detailsRef.value?.open;
+}
+
+function onToggle(event: Event) {
+  const target = event.currentTarget as HTMLDetailsElement | null;
+  if (!editing.value && target) {
+    isOpen.value = target.open;
+  }
+}
 
 watch(
   () => props.content,
@@ -77,9 +98,11 @@ watch(
 );
 
 async function beginEdit() {
+  isOpen.value = true;
   draft.value = props.content;
   editing.value = true;
   await nextTick();
+  if (detailsRef.value) detailsRef.value.open = true;
   editorRef.value?.focus();
 }
 

@@ -233,8 +233,7 @@ function getBarWidth(value: number) {
   max-width: 100%;
   border: 1px solid var(--pc-border);
   border-radius: var(--pc-card-radius);
-  background: color-mix(in srgb, var(--pc-surface) 72%, transparent 28%);
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--pc-surface-strong) 92%, transparent 8%);
 }
 
 .pc-stats-hero,

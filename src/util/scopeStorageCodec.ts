@@ -148,6 +148,11 @@ function findActiveVersion(item: Record<string, unknown>): Record<string, unknow
 function sameJson(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (!left || !right || typeof left !== typeof right) return false;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) return false;
+  } else if (isRecord(left) && isRecord(right)) {
+    if (left.id !== right.id || left.reasoning !== right.reasoning) return false;
+  }
   return JSON.stringify(left) === JSON.stringify(right);
 }
 

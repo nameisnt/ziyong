@@ -960,6 +960,8 @@
   background: transparent;
   color: var(--pc-text);
   text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 .pc-phone-root button.pc-list-row {

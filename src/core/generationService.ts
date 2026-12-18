@@ -895,12 +895,14 @@ export async function generateContent<TConfig, TResult, TSaveResult = { entityId
     shouldStream: options.generationDefaults.stream,
     task: async ({ abortSignal, generationId }) => {
       const prepared = prepareGenerationRequest(adapter, config, options, generationId, textProvider);
-      const replay = createGenerationReplaySnapshot(
-        prepared.parsedConfig,
-        prepared.request,
-        prepared.source.selection,
-        options,
-        textProvider,
+      const replay = markRaw(
+        createGenerationReplaySnapshot(
+          prepared.parsedConfig,
+          prepared.request,
+          prepared.source.selection,
+          options,
+          textProvider,
+        ),
       );
       const generationRecord = createHiddenGenerationRecord(adapter.actionId, replay);
       const result = prepared.pluginPresetRecord
