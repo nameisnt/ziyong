@@ -4,6 +4,15 @@ export const RUNNING_VERSION = manifest.version;
 export const RELEASE_SEEN_FIELD = 'sillytavern_phone_last_seen_release';
 export const RELEASE_HISTORY = [
   {
+    version: '1.2.33',
+    notes: [
+      '彻底消除大存档下的界面卡顿：改用按需写入监听替代全树深扫描，并跳过只读提示词回放快照的冗余响应式代理与全量比对，切换版本与收藏即时响应。',
+      '优化分文件保存与让帧机制：连续操作合并为单次异步上传，先完成界面绘制再在后台序列化工件，并在切后台或离开页面前自动刷写防丢数据。',
+      '思维链改为展开时按需解析 Markdown、剧场混排内容改用计算属性缓存；同时将日记、总结与摘抄的目录整理监听改为浅层同步，避免每次小改都重扫全表。',
+      '优化手机端滚动流畅度：移除聊天书库与统计面板卡片耗性能的毛玻璃模糊，并为消息卡片及共享列表行启用按需渲染（content-visibility）。',
+    ],
+  },
+  {
     version: '1.2.32',
     notes: [
       '聊天创作数据从酒馆 settings.json 迁出至 user/files/ 独立文件，按聊天与模块分文件懒加载，settings.json 仅保留轻量索引，大幅降低安卓端与大存档加载卡死风险；旧数据会在空闲时自动无损迁移，改名、删除聊天与备份导入导出均已同步适配。',
