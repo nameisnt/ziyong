@@ -7,6 +7,10 @@
       :display-identity="[thread.id, viewedVersionId]"
       :cleanup-snapshot="cleanupSnapshot"
       :display-versions="versions"
+      :active-version-id="thread.activeVersionId"
+      :viewed-version-id="viewedVersionId"
+      version-entity-label="主题"
+      version-management-enabled
       :favorite-active="favorite"
       next-disabled
       previous-disabled
@@ -19,8 +23,11 @@
       @bagu="$emit('bagu')"
       @bottom="$emit('bottom')"
       @catalog="$emit('catalog')"
+      @clear-version-reasonings="$emit('clear-version-reasonings', $event)"
+      @delete-versions="$emit('delete-versions', $event)"
       @edit="$emit('edit')"
       @favorite="$emit('favorite')"
+      @select-version="$emit('select-version', $event)"
       @top="$emit('top')"
       @update:reasoning="$emit('update:reasoning', $event)"
     >
@@ -98,6 +105,8 @@ const emit = defineEmits<{
   bagu: [];
   bottom: [];
   catalog: [];
+  'clear-version-reasonings': [versionIds: string[]];
+  'delete-versions': [versionIds: string[]];
   edit: [];
   favorite: [];
   'generate-replies': [];

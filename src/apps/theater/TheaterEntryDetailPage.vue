@@ -10,6 +10,10 @@
       :display-identity="[entry.id, viewedVersionId]"
       :cleanup-snapshot="cleanupSnapshot"
       :display-versions="entry.versions"
+      :active-version-id="entry.activeVersionId"
+      :viewed-version-id="viewedVersionId"
+      version-entity-label="小剧场"
+      version-management-enabled
       :inherited-display-rule-ids="prompts.getTypePrompt(entry.typeId ?? '')?.displayRuleIds ?? []"
       :favorite-active="entry.favorite"
       :next-disabled="!nextEntryId"
@@ -23,10 +27,13 @@
       @bagu="$emit('bagu')"
       @bottom="$emit('bottom')"
       @catalog="catalogOpen = true"
+      @clear-version-reasonings="$emit('clear-version-reasonings', $event)"
+      @delete-versions="$emit('delete-versions', $event)"
       @edit="$emit('edit')"
       @favorite="$emit('favorite')"
       @next="$emit('next')"
       @previous="$emit('previous')"
+      @select-version="$emit('select-version', $event)"
       @top="$emit('top')"
       @update:reasoning="$emit('update:reasoning', $event)"
     >
@@ -128,6 +135,8 @@ const catalogOpen = defineModel<boolean>('catalogOpen', { required: true });
 defineEmits<{
   bagu: [];
   bottom: [];
+  'clear-version-reasonings': [versionIds: string[]];
+  'delete-versions': [versionIds: string[]];
   edit: [];
   favorite: [];
   'filter-type': [label: string];

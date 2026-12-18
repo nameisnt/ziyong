@@ -3,6 +3,16 @@
     <summary :title="t`展开或折叠思维链`">
       <span aria-hidden="true">◇ ◇ ◇ ◇ ◇ ◇</span>
       <span class="pc-reasoning-label">{{ t`思维链` }}</span>
+      <button
+        v-if="editable && !editing && content.trim()"
+        class="pc-reasoning-quick-delete"
+        type="button"
+        :title="t`删除思维链`"
+        :aria-label="t`删除思维链`"
+        @click.stop.prevent="requestDelete"
+      >
+        <i class="fa-solid fa-trash-can"></i>
+      </button>
     </summary>
     <div v-if="editable" class="pc-reasoning-actions">
       <template v-if="!editing">
@@ -121,6 +131,27 @@ async function requestDelete() {
 
 .pc-reasoning-disclosure > summary::-webkit-details-marker {
   display: none;
+}
+
+.pc-reasoning-quick-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: color-mix(in srgb, var(--pc-reader-text, var(--pc-text)) 48%, transparent 52%);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.pc-reasoning-quick-delete:hover,
+.pc-reasoning-quick-delete:focus-visible {
+  color: var(--pc-danger);
+  background: color-mix(in srgb, var(--pc-danger) 12%, transparent);
 }
 
 .pc-reasoning-label {

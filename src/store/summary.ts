@@ -7,7 +7,9 @@ import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import {
   activateContentVersion,
   appendContentVersion,
+  clearContentVersionReasonings,
   deleteContentVersion,
+  deleteContentVersions,
   keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
@@ -275,6 +277,23 @@ export const useSummaryStore = defineStore('summary', () => {
     return kept ? { activeVersion: kept.keptVersion, entry } : null;
   }
 
+  function deleteEntryVersions(bookId: string, entryId: string, versionIds: readonly string[]) {
+    const book = getBook(bookId);
+    const entry = getEntry(bookId, entryId);
+    if (!book || !entry) return null;
+    const result = deleteContentVersions(entry, versionIds, () => applyEntryVersion(entry), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('summary', [entryId, removedId]),
+    });
+    return result ? { activeVersion: result.activeVersion, entry, removedCount: result.removedCount } : null;
+  }
+
+  function clearEntryVersionReasonings(bookId: string, entryId: string, versionIds: readonly string[]) {
+    const book = getBook(bookId);
+    const entry = getEntry(bookId, entryId);
+    if (!book || !entry) return { removedCount: 0 };
+    return clearContentVersionReasonings(entry, versionIds, () => applyEntryVersion(entry));
+  }
+
   function deleteEntry(bookId: string, entryId: string) {
     const book = getBook(bookId);
     if (!book) return;
@@ -303,7 +322,9 @@ export const useSummaryStore = defineStore('summary', () => {
     createBook,
     createEntry,
     data,
+    clearEntryVersionReasonings,
     deleteEntryVersion,
+    deleteEntryVersions,
     keepOnlyEntryVersion,
     deleteFailedDraft,
     deleteBook,

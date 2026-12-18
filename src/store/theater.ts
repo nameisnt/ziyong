@@ -6,7 +6,9 @@ import { createContentVersion, removeContentVersion, resolveContentVersion } fro
 import {
   activateContentVersion,
   appendContentVersion,
+  clearContentVersionReasonings,
   deleteContentVersion,
+  deleteContentVersions,
   keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
@@ -215,6 +217,21 @@ export const useTheaterStore = defineStore('theater', () => {
     return kept ? { activeVersion: kept.keptVersion, entry } : null;
   }
 
+  function deleteEntryVersions(entryId: string, versionIds: readonly string[]) {
+    const entry = getEntry(entryId);
+    if (!entry) return null;
+    const result = deleteContentVersions(entry, versionIds, () => applyEntryVersion(entry), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('theater', [entryId, removedId]),
+    });
+    return result ? { activeVersion: result.activeVersion, entry, removedCount: result.removedCount } : null;
+  }
+
+  function clearEntryVersionReasonings(entryId: string, versionIds: readonly string[]) {
+    const entry = getEntry(entryId);
+    if (!entry) return { removedCount: 0 };
+    return clearContentVersionReasonings(entry, versionIds, () => applyEntryVersion(entry));
+  }
+
   function splitEntryVersion(entryId: string, versionId: string) {
     const entry = getEntry(entryId);
     const version = entry?.versions.find(item => item.id === versionId);
@@ -290,7 +307,9 @@ export const useTheaterStore = defineStore('theater', () => {
     createFailedDraft,
     data,
     deleteEntry,
+    clearEntryVersionReasonings,
     deleteEntryVersion,
+    deleteEntryVersions,
     keepOnlyEntryVersion,
     deleteFailedDraft,
     entries,

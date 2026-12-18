@@ -60,6 +60,8 @@
       :viewed-version-id="viewedEntryVersionId"
       @bagu="openTheaterBaguScan"
       @bottom="scrollToBottom"
+      @clear-version-reasonings="clearTheaterVersionReasonings(activeEntry.id, $event)"
+      @delete-versions="removeTheaterVersions(activeEntry.id, $event)"
       @edit="openEditEntry(activeEntry.id, viewedEntryVersionId)"
       @favorite="theater.toggleFavorite(activeEntry.id)"
       @filter-type="filterTheaterRecords"
@@ -935,6 +937,27 @@ function selectTheaterVersion(versionId: string) {
   const entry = theater.activateEntryVersion(activeEntry.value.id, versionId);
   if (!entry) return;
   phone.replacePage('entry', entry.title, { entryId: entry.id, versionId });
+}
+
+function removeTheaterVersions(entryId: string, versionIds: string[]) {
+  const result = theater.deleteEntryVersions(entryId, versionIds);
+  if (!result) {
+    toastr.warning('至少需要保留 1 个版本');
+    return;
+  }
+  const survivingViewed = result.entry.versions.some(version => version.id === viewedEntryVersionId.value)
+    ? viewedEntryVersionId.value
+    : result.activeVersion.id;
+  phone.replacePage('entry', result.entry.title, {
+    entryId: result.entry.id,
+    versionId: survivingViewed,
+  });
+  toastr.success(`已删除 ${result.removedCount} 个小剧场版本`);
+}
+
+function clearTheaterVersionReasonings(entryId: string, versionIds: string[]) {
+  const result = theater.clearEntryVersionReasonings(entryId, versionIds);
+  if (result.removedCount > 0) toastr.success(`已清理 ${result.removedCount} 个版本的思维链`);
 }
 
 async function removeTheaterVersion(versionId: string) {

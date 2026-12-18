@@ -10,7 +10,9 @@ import {
 import {
   activateContentVersion,
   appendContentVersion,
+  clearContentVersionReasonings,
   deleteContentVersion,
+  deleteContentVersions,
   keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
@@ -333,6 +335,23 @@ export const useDiaryStore = defineStore('diary', () => {
     return kept ? { activeVersion: kept.keptVersion, entry } : null;
   }
 
+  function deleteEntryVersions(bookId: string, entryId: string, versionIds: readonly string[]) {
+    const book = getBook(bookId);
+    const entry = getEntry(bookId, entryId);
+    if (!book || !entry) return null;
+    const result = deleteContentVersions(entry, versionIds, () => applyEntryVersion(entry, book), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('diary', [entryId, removedId]),
+    });
+    return result ? { activeVersion: result.activeVersion, entry, removedCount: result.removedCount } : null;
+  }
+
+  function clearEntryVersionReasonings(bookId: string, entryId: string, versionIds: readonly string[]) {
+    const book = getBook(bookId);
+    const entry = getEntry(bookId, entryId);
+    if (!book || !entry) return { removedCount: 0 };
+    return clearContentVersionReasonings(entry, versionIds, () => applyEntryVersion(entry, book));
+  }
+
   function deleteEntry(bookId: string, entryId: string) {
     const book = getBook(bookId);
     if (!book) return;
@@ -357,7 +376,9 @@ export const useDiaryStore = defineStore('diary', () => {
     createFailedDraft,
     createEntry,
     data,
+    clearEntryVersionReasonings,
     deleteEntryVersion,
+    deleteEntryVersions,
     keepOnlyEntryVersion,
     deleteFailedDraft,
     deleteBook,

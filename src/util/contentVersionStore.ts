@@ -102,3 +102,48 @@ export function keepOnlyContentVersion<TVersion extends ContentVersionBase>(
   syncFromVersion(kept);
   return { keptVersion: kept, removedCount: removed.length };
 }
+
+/** 批量删除指定的多个版本（至少保留 1 个版本）；无效或无法保留至少 1 版时返回 null。 */
+export function deleteContentVersions<TVersion extends ContentVersionBase>(
+  holder: VersionedContentHolder<TVersion>,
+  removeIds: readonly string[],
+  syncFromVersion: (version: TVersion) => void,
+  options: DeleteVersionOptions = {},
+): { activeVersion: TVersion; removedCount: number } | null {
+  if (holder.versions.length <= 1 || !removeIds.length) return null;
+  const removeSet = new Set(removeIds);
+  const removed = holder.versions.filter(item => removeSet.has(item.id));
+  if (!removed.length) return null;
+  const remaining = holder.versions.filter(item => !removeSet.has(item.id));
+  if (!remaining.length) return null;
+  removed.forEach(item => options.onVersionRemoved?.(item.id));
+  const nextActive = remaining.find(item => item.id === holder.activeVersionId) ?? remaining[remaining.length - 1]!;
+  holder.versions = remaining;
+  holder.activeVersionId = nextActive.id;
+  syncFromVersion(nextActive);
+  return { activeVersion: nextActive, removedCount: removed.length };
+}
+
+/** 清理指定版本的思维链，保留正文与重生成参数。 */
+export function clearContentVersionReasonings<TVersion extends ContentVersionBase>(
+  holder: VersionedContentHolder<TVersion>,
+  targetIds: readonly string[],
+  syncFromVersion: (version: TVersion) => void,
+): { removedCount: number } {
+  if (!targetIds.length) return { removedCount: 0 };
+  const targetSet = new Set(targetIds);
+  let removedCount = 0;
+  for (const version of holder.versions) {
+    if (!targetSet.has(version.id)) continue;
+    const record = (version as unknown as { generationRecord?: { reasoning?: string } }).generationRecord;
+    if (record && typeof record.reasoning === 'string' && record.reasoning.trim().length > 0) {
+      delete record.reasoning;
+      removedCount += 1;
+    }
+  }
+  if (removedCount > 0) {
+    const active = holder.versions.find(item => item.id === holder.activeVersionId) ?? holder.versions[0];
+    if (active) syncFromVersion(active);
+  }
+  return { removedCount };
+}

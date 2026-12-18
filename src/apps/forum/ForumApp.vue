@@ -78,6 +78,8 @@
       @bagu="openForumBaguScan"
       @bottom="scrollForumDetail('bottom')"
       @catalog="phone.goBack()"
+      @clear-version-reasonings="clearForumVersionReasonings(activeBoard.id, activeThread.id, $event)"
+      @delete-versions="removeForumVersions(activeBoard.id, activeThread.id, $event)"
       @edit="openEditThread(activeBoard.id, activeThread.id, viewedForumVersionId)"
       @favorite="forum.toggleFavorite(activeBoard.id, activeThread.id)"
       @generate-replies="openGenerateReplies(activeBoard.id, activeThread.id)"
@@ -445,6 +447,26 @@ const { removeBoard, removeBoards, removeThread } = useForumDeletionSession({
   navigateToThread: (title, params) => phone.replacePage('thread', title, params),
   notifySuccess: message => toastr.success(message),
 });
+function removeForumVersions(boardId: string, threadId: string, versionIds: string[]) {
+  const result = forum.deleteThreadVersions(boardId, threadId, versionIds);
+  if (!result) {
+    toastr.warning('至少需要保留 1 个版本');
+    return;
+  }
+  const survivingViewed = result.thread.versions.some(version => version.id === viewedForumVersionId.value)
+    ? viewedForumVersionId.value
+    : result.activeVersion.id;
+  phone.replacePage('thread', result.thread.title || result.activeVersion.title, {
+    boardId,
+    threadId,
+    versionId: survivingViewed,
+  });
+  toastr.success(`已删除 ${result.removedCount} 个论坛主题版本`);
+}
+function clearForumVersionReasonings(boardId: string, threadId: string, versionIds: string[]) {
+  const result = forum.clearThreadVersionReasonings(boardId, threadId, versionIds);
+  if (result.removedCount > 0) toastr.success(`已清理 ${result.removedCount} 个版本的思维链`);
+}
 const activeFailedDraft = computed(() => {
   const draftId = route.value.params?.draftId;
   return draftId ? forum.getFailedDraft(draftId) : null;

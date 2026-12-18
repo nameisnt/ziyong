@@ -80,8 +80,10 @@
       :viewed-version-id="viewedChapterVersionId"
       @bagu="openExtrasBaguScan"
       @bottom="scrollToBottom"
+      @clear-version-reasonings="clearExtrasVersionReasonings(activeBook.id, activeChapter.id, $event)"
       @continue="openGenerateChapter(activeBook.id)"
       @delete="removeChapter(activeBook.id, activeChapter.id)"
+      @delete-versions="removeExtrasVersions(activeBook.id, activeChapter.id, $event)"
       @edit="openEditChapter(activeBook.id, activeChapter.id, viewedChapterVersionId)"
       @favorite="extras.toggleFavorite(activeBook.id, activeChapter.id)"
       @next="openChapter(activeBook.id, chapterNextId || '', true)"
@@ -588,6 +590,26 @@ const { removeBook, removeChapter } = useExtrasDeletionSession({
   navigateToRoot: () => phone.replacePage('root', '番外书架'),
   notifySuccess: message => toastr.success(message),
 });
+function removeExtrasVersions(bookId: string, chapterId: string, versionIds: string[]) {
+  const result = extras.deleteChapterVersions(bookId, chapterId, versionIds);
+  if (!result) {
+    toastr.warning('至少需要保留 1 个版本');
+    return;
+  }
+  const survivingViewed = result.chapter.versions.some(version => version.id === viewedChapterVersionId.value)
+    ? viewedChapterVersionId.value
+    : result.activeVersion.id;
+  phone.replacePage('chapter', result.chapter.title || result.activeVersion.title, {
+    bookId,
+    chapterId,
+    versionId: survivingViewed,
+  });
+  toastr.success(`已删除 ${result.removedCount} 个章节版本`);
+}
+function clearExtrasVersionReasonings(bookId: string, chapterId: string, versionIds: string[]) {
+  const result = extras.clearChapterVersionReasonings(bookId, chapterId, versionIds);
+  if (result.removedCount > 0) toastr.success(`已清理 ${result.removedCount} 个版本的思维链`);
+}
 const previewBook = computed(() =>
   generationState.preview?.bookId ? extras.getBook(generationState.preview.bookId) : null,
 );

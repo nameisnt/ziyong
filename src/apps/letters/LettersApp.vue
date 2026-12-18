@@ -46,7 +46,9 @@
       :viewed-version-id="viewedLetterVersionId"
       @bagu="openLettersBaguScan"
       @bottom="scrollToBottom"
+      @clear-version-reasonings="clearLetterVersionReasonings(activeBook.id, activeEntry.id, $event)"
       @delete="removeEntry(activeBook.id, activeEntry.id)"
+      @delete-versions="removeLetterVersions(activeBook.id, activeEntry.id, $event)"
       @edit="openEditEntry(activeBook.id, activeEntry.id, viewedLetterVersionId)"
       @favorite="letters.toggleFavorite(activeBook.id, activeEntry.id)"
       @next="openEntry(activeBook.id, nextEntryId, true)"
@@ -690,6 +692,28 @@ function selectLetterVersion(versionId: string) {
     entryId: entry.id,
     versionId,
   });
+}
+
+function removeLetterVersions(bookId: string, entryId: string, versionIds: string[]) {
+  const result = letters.deleteEntryVersions(bookId, entryId, versionIds);
+  if (!result) {
+    toastr.warning('至少需要保留 1 个版本');
+    return;
+  }
+  const survivingViewed = result.entry.versions.some(version => version.id === viewedLetterVersionId.value)
+    ? viewedLetterVersionId.value
+    : result.activeVersion.id;
+  phone.replacePage('entry', result.entry.title, {
+    bookId,
+    entryId,
+    versionId: survivingViewed,
+  });
+  toastr.success(`已删除 ${result.removedCount} 个书信版本`);
+}
+
+function clearLetterVersionReasonings(bookId: string, entryId: string, versionIds: string[]) {
+  const result = letters.clearEntryVersionReasonings(bookId, entryId, versionIds);
+  if (result.removedCount > 0) toastr.success(`已清理 ${result.removedCount} 个版本的思维链`);
 }
 
 async function removeLetterVersion(versionId: string) {

@@ -51,7 +51,9 @@
       :viewed-version-id="viewedEntryVersionId"
       @bagu="openDiaryBaguScan"
       @bottom="scrollToBottom"
+      @clear-version-reasonings="clearDiaryVersionReasonings(activeBook.id, activeEntry.id, $event)"
       @delete="removeEntry(activeBook.id, activeEntry.id)"
+      @delete-versions="removeDiaryVersions(activeBook.id, activeEntry.id, $event)"
       @edit="openEditEntry(activeBook.id, activeEntry.id)"
       @favorite="diary.toggleFavorite(activeBook.id, activeEntry.id)"
       @next="openEntry(activeBook.id, nextEntryId, true)"
@@ -1671,6 +1673,28 @@ function applyDiaryBaguContent(content: string) {
             title: entry.title,
           }),
   });
+}
+
+function removeDiaryVersions(bookId: string, entryId: string, versionIds: string[]) {
+  const result = diary.deleteEntryVersions(bookId, entryId, versionIds);
+  if (!result) {
+    toastr.warning('至少需要保留 1 个版本');
+    return;
+  }
+  const survivingViewed = result.entry.versions.some(version => version.id === viewedEntryVersionId.value)
+    ? viewedEntryVersionId.value
+    : result.activeVersion.id;
+  phone.replacePage('entry', result.entry.title, {
+    bookId,
+    entryId,
+    versionId: survivingViewed,
+  });
+  toastr.success(`已删除 ${result.removedCount} 个日记版本`);
+}
+
+function clearDiaryVersionReasonings(bookId: string, entryId: string, versionIds: string[]) {
+  const result = diary.clearEntryVersionReasonings(bookId, entryId, versionIds);
+  if (result.removedCount > 0) toastr.success(`已清理 ${result.removedCount} 个版本的思维链`);
 }
 
 async function removeEntry(bookId: string, entryId: string) {

@@ -13,7 +13,9 @@ import { createContentVersion, resolveContentVersion } from '@/util/contentVersi
 import {
   activateContentVersion,
   appendContentVersion,
+  clearContentVersionReasonings,
   deleteContentVersion,
+  deleteContentVersions,
   keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
@@ -269,6 +271,23 @@ export const useExtrasStore = defineStore('extras', () => {
     return kept ? { activeVersion: kept.keptVersion, chapter } : null;
   }
 
+  function deleteChapterVersions(bookId: string, chapterId: string, versionIds: readonly string[]) {
+    const book = getBook(bookId);
+    const chapter = getChapter(bookId, chapterId);
+    if (!book || !chapter) return null;
+    const result = deleteContentVersions(chapter, versionIds, () => applyChapterVersion(chapter, book, true), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('extras', [chapterId, removedId]),
+    });
+    return result ? { activeVersion: result.activeVersion, chapter, removedCount: result.removedCount } : null;
+  }
+
+  function clearChapterVersionReasonings(bookId: string, chapterId: string, versionIds: readonly string[]) {
+    const book = getBook(bookId);
+    const chapter = getChapter(bookId, chapterId);
+    if (!book || !chapter) return { removedCount: 0 };
+    return clearContentVersionReasonings(chapter, versionIds, () => applyChapterVersion(chapter, book, true));
+  }
+
   function deleteChapter(bookId: string, chapterId: string) {
     const book = getBook(bookId);
     if (!book) return;
@@ -383,7 +402,9 @@ export const useExtrasStore = defineStore('extras', () => {
     deleteFailedDraft,
     deleteBook,
     deleteChapter,
+    clearChapterVersionReasonings,
     deleteChapterVersion,
+    deleteChapterVersions,
     keepOnlyChapterVersion,
     deleteSummary,
     failedDrafts,

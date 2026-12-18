@@ -158,13 +158,15 @@ test('chatScopedFiles uploads encoded scope payload, deduplicates reads, and cle
 });
 
 test('storage overhaul contracts are wired across settings, backup, archive, and apps', async () => {
-  const [backup, archive, deletion, dataPage, genPanel, reasoning] = await Promise.all([
+  const [backup, archive, deletion, dataPage, genPanel, reasoning, detailShell, versionModal] = await Promise.all([
     readFile(new URL('../../src/util/backup.ts', import.meta.url), 'utf8'),
     readFile(new URL('../../src/util/chatArchive.ts', import.meta.url), 'utf8'),
     readFile(new URL('../../src/apps/archive/chatDeletion.ts', import.meta.url), 'utf8'),
     readFile(new URL('../../src/apps/settings/SettingsDataManagementPage.vue', import.meta.url), 'utf8'),
     readFile(new URL('../../src/apps/settings/SettingsGenerationPanel.vue', import.meta.url), 'utf8'),
     readFile(new URL('../../src/components/ReasoningDisclosure.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/components/ReaderDetailShell.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/components/VersionManagerModal.vue', import.meta.url), 'utf8'),
   ]);
 
   assert.match(backup, /externalizeStagedChatDomains/u);
@@ -175,4 +177,56 @@ test('storage overhaul contracts are wired across settings, backup, archive, and
   assert.match(dataPage, /runBulkVersionsCleanup/u);
   assert.match(genPanel, /saveReasoning/u);
   assert.match(reasoning, /删除思维链/u);
+  assert.match(reasoning, /pc-reasoning-quick-delete/u);
+  assert.match(detailShell, /pc-version-manage-trigger/u);
+  assert.match(versionModal, /仅保留当前版/u);
+  assert.match(versionModal, /选其余旧版/u);
+});
+
+test('deleteContentVersions and clearContentVersionReasonings support selective keep/delete', async () => {
+  const versionsMod = await loadTsModule('../../src/util/contentVersions.ts');
+  const versionsUrl = `data:text/javascript;base64,${Buffer.from(
+    ts.transpileModule(await readFile(new URL('../../src/util/contentVersions.ts', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+  ).toString('base64')}`;
+  void versionsMod;
+  const storeUtil = await loadTsModule('../../src/util/contentVersionStore.ts', [
+    ["import type { ContentVersionBase } from '@/type/contentVersion';", ''],
+    ["from '@/util/contentVersions'", `from '${versionsUrl}'`],
+  ]);
+
+  const holder = {
+    activeVersionId: 'v4',
+    versions: [
+      { id: 'v1', origin: 'original', createdAt: '2026-01-01', generationRecord: { reasoning: 'r1' } },
+      { id: 'v2', origin: 'rewrite', createdAt: '2026-01-02', generationRecord: { reasoning: 'r2' } },
+      { id: 'v3', origin: 'rewrite', createdAt: '2026-01-03', generationRecord: { reasoning: 'r3' } },
+      { id: 'v4', origin: 'rewrite', createdAt: '2026-01-04', generationRecord: { reasoning: 'r4' } },
+    ],
+  };
+
+  // Clear reasoning only on v2 and v3, keeping v1 and v4 intact
+  const cleared = storeUtil.clearContentVersionReasonings(holder, ['v2', 'v3'], () => {});
+  assert.equal(cleared.removedCount, 2);
+  assert.equal(holder.versions[0].generationRecord.reasoning, 'r1');
+  assert.equal(holder.versions[1].generationRecord.reasoning, undefined);
+  assert.equal(holder.versions[2].generationRecord.reasoning, undefined);
+  assert.equal(holder.versions[3].generationRecord.reasoning, 'r4');
+
+  // Cannot delete all 4 versions
+  assert.equal(storeUtil.deleteContentVersions(holder, ['v1', 'v2', 'v3', 'v4'], () => {}), null);
+
+  // Delete v1 and v3, keeping v2 and v4
+  const removedIds = [];
+  const deleted = storeUtil.deleteContentVersions(holder, ['v1', 'v3'], () => {}, {
+    onVersionRemoved: id => removedIds.push(id),
+  });
+  assert.equal(deleted.removedCount, 2);
+  assert.deepEqual(
+    holder.versions.map(v => v.id),
+    ['v2', 'v4'],
+  );
+  assert.deepEqual(removedIds, ['v1', 'v3']);
+  assert.equal(holder.activeVersionId, 'v4');
 });

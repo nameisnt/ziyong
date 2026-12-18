@@ -68,6 +68,7 @@ declare module 'vue' {
     StepperControl: typeof import('./src/components/StepperControl.vue')['default']
     TavernPromptCapture: typeof import('./src/components/TavernPromptCapture.vue')['default']
     TheaterTypeGroupField: typeof import('./src/components/prompts/TheaterTypeGroupField.vue')['default']
+    VersionManagerModal: typeof import('./src/components/VersionManagerModal.vue')['default']
     VersionNavigator: typeof import('./src/components/VersionNavigator.vue')['default']
   }
 }

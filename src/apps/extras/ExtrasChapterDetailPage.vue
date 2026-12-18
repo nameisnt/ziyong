@@ -8,6 +8,10 @@
       :display-identity="[chapter.id, viewedVersionId]"
       :cleanup-snapshot="cleanupSnapshot"
       :display-versions="versions"
+      :active-version-id="chapter.activeVersionId"
+      :viewed-version-id="viewedVersionId"
+      version-entity-label="章节"
+      version-management-enabled
       :favorite-active="chapter.favorite"
       :next-disabled="!nextId"
       :previous-disabled="!previousId"
@@ -20,10 +24,13 @@
       @bagu="emit('bagu')"
       @bottom="emit('bottom')"
       @catalog="emit('update:catalogOpen', true)"
+      @clear-version-reasonings="emit('clear-version-reasonings', $event)"
+      @delete-versions="emit('delete-versions', $event)"
       @edit="emit('edit')"
       @favorite="emit('favorite')"
       @next="emit('next')"
       @previous="emit('previous')"
+      @select-version="emit('selectVersion', $event)"
       @top="emit('top')"
       @update:reasoning="emit('update:reasoning', $event)"
     >
@@ -97,8 +104,10 @@ const viewedGenerationRecord = computed(
 const emit = defineEmits<{
   bagu: [];
   bottom: [];
+  'clear-version-reasonings': [versionIds: string[]];
   continue: [];
   delete: [];
+  'delete-versions': [versionIds: string[]];
   edit: [];
   favorite: [];
   next: [];

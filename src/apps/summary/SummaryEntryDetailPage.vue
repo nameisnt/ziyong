@@ -8,6 +8,10 @@
       display-app-id="summary"
       :display-identity="[entry.id, viewedVersionId]"
       :display-versions="versions"
+      :active-version-id="entry.activeVersionId"
+      :viewed-version-id="viewedVersionId"
+      version-entity-label="总结"
+      version-management-enabled
       :favorite-active="entry.favorite"
       :next-disabled="!nextId"
       :previous-disabled="!previousId"
@@ -19,10 +23,13 @@
       @bagu="emit('bagu')"
       @bottom="emit('bottom')"
       @catalog="emit('update:catalogOpen', true)"
+      @clear-version-reasonings="emit('clear-version-reasonings', $event)"
+      @delete-versions="emit('delete-versions', $event)"
       @edit="emit('edit')"
       @favorite="emit('favorite')"
       @next="emit('next')"
       @previous="emit('previous')"
+      @select-version="emit('selectVersion', $event)"
       @top="emit('top')"
       @update:reasoning="emit('update:reasoning', $event)"
     >
@@ -92,7 +99,9 @@ withDefaults(
 const emit = defineEmits<{
   bagu: [];
   bottom: [];
+  'clear-version-reasonings': [versionIds: string[]];
   delete: [];
+  'delete-versions': [versionIds: string[]];
   edit: [];
   favorite: [];
   next: [];

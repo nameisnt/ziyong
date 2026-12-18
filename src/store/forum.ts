@@ -12,7 +12,9 @@ import { createContentVersion, resolveContentVersion } from '@/util/contentVersi
 import {
   activateContentVersion,
   appendContentVersion,
+  clearContentVersionReasonings,
   deleteContentVersion,
+  deleteContentVersions,
   keepOnlyContentVersion,
   updateContentVersion,
 } from '@/util/contentVersionStore';
@@ -264,6 +266,23 @@ export const useForumStore = defineStore('forum', () => {
     return kept ? { activeVersion: kept.keptVersion, thread } : null;
   }
 
+  function deleteThreadVersions(boardId: string, threadId: string, versionIds: readonly string[]) {
+    const board = getBoard(boardId);
+    const thread = getThread(boardId, threadId);
+    if (!board || !thread) return null;
+    const result = deleteContentVersions(thread, versionIds, () => applyThreadVersion(thread, board), {
+      onVersionRemoved: removedId => useRegexDisplayStore().deleteContentUsages('forum', [threadId, removedId]),
+    });
+    return result ? { activeVersion: result.activeVersion, removedCount: result.removedCount, thread } : null;
+  }
+
+  function clearThreadVersionReasonings(boardId: string, threadId: string, versionIds: readonly string[]) {
+    const board = getBoard(boardId);
+    const thread = getThread(boardId, threadId);
+    if (!board || !thread) return { removedCount: 0 };
+    return clearContentVersionReasonings(thread, versionIds, () => applyThreadVersion(thread, board));
+  }
+
   function deleteThread(boardId: string, threadId: string) {
     const board = getBoard(boardId);
     if (!board) return;
@@ -405,7 +424,9 @@ export const useForumStore = defineStore('forum', () => {
     deleteFailedDraft,
     deleteReply,
     deleteThread,
+    clearThreadVersionReasonings,
     deleteThreadVersion,
+    deleteThreadVersions,
     keepOnlyThreadVersion,
     ensureBoard,
     failedDrafts,

@@ -16,7 +16,18 @@
         <span v-if="updatedAt">更新于 {{ formatUpdatedAt(updatedAt) }}</span>
         <slot name="detail-context"></slot>
       </div>
-      <slot name="version-navigation"></slot>
+      <div v-if="slots['version-navigation'] || showVersionManageButton" class="pc-reader-version-controls">
+        <slot name="version-navigation"></slot>
+        <button
+          v-if="showVersionManageButton"
+          class="pc-soft-btn compact pc-version-manage-trigger"
+          type="button"
+          :title="t`管理版本与思维链`"
+          @click.stop="openVersionManager"
+        >
+          {{ t`管理` }}
+        </button>
+      </div>
     </div>
 
     <RegexErrorDisclosure :errors="displayErrors" />
@@ -179,6 +190,18 @@
       :content="content"
       @close="regexOpen = false"
     />
+    <VersionManagerModal
+      v-if="versionManagementEnabled"
+      :open="versionManagerOpen"
+      :versions="displayVersions"
+      :viewed-version-id="effectiveViewedVersionId"
+      :active-version-id="activeVersionId"
+      :entity-label="versionEntityLabel"
+      @close="versionManagerOpen = false"
+      @select-version="emit('select-version', $event)"
+      @delete-versions="emit('delete-versions', $event)"
+      @clear-reasonings="emit('clear-version-reasonings', $event)"
+    />
     <slot name="overlays"></slot>
   </div>
 </template>
@@ -190,6 +213,7 @@ import RegexErrorDisclosure from '@/components/RegexErrorDisclosure.vue';
 import ItemTransferExportButton from '@/components/ItemTransferExportButton.vue';
 import ReaderContent from '@/components/ReaderContent.vue';
 import ReasoningDisclosure from '@/components/ReasoningDisclosure.vue';
+import VersionManagerModal, { type VersionManagerItem } from '@/components/VersionManagerModal.vue';
 import { getRegisteredPhoneApp } from '@/core/appRegistry';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
 import type { ContentCleanupSnapshot } from '@/type/contentVersion';
@@ -214,7 +238,11 @@ const props = withDefaults(
     customContent?: boolean;
     displayAppId?: string;
     displayIdentity?: (string | number)[];
-    displayVersions?: { id: string; origin: string }[];
+    displayVersions?: ({ id: string; origin: string } & Partial<VersionManagerItem>)[];
+    activeVersionId?: string;
+    viewedVersionId?: string;
+    versionEntityLabel?: string;
+    versionManagementEnabled?: boolean;
     inheritedDisplayRuleIds?: string[];
     editDisabled?: boolean;
     editEnabled?: boolean;
@@ -253,6 +281,10 @@ const props = withDefaults(
     displayAppId: '',
     displayIdentity: () => [],
     displayVersions: () => [],
+    activeVersionId: '',
+    viewedVersionId: '',
+    versionEntityLabel: '内容',
+    versionManagementEnabled: false,
     inheritedDisplayRuleIds: undefined,
     editDisabled: false,
     editEnabled: true,
@@ -281,10 +313,13 @@ const emit = defineEmits<{
   (event: 'bottom'): void;
   (event: 'branch'): void;
   (event: 'catalog'): void;
+  (event: 'clear-version-reasonings', versionIds: string[]): void;
+  (event: 'delete-versions', versionIds: string[]): void;
   (event: 'edit'): void;
   (event: 'favorite'): void;
   (event: 'next'): void;
   (event: 'previous'): void;
+  (event: 'select-version', versionId: string): void;
   (event: 'top'): void;
   (event: 'update:reasoning', value: string): void;
 }>();
@@ -314,6 +349,18 @@ const itemTransferAvailable = computed(() => {
   }
 });
 const regexOpen = ref(false);
+const versionManagerOpen = ref(false);
+const effectiveViewedVersionId = computed(
+  () => props.viewedVersionId || String(props.displayIdentity[1] ?? props.activeVersionId ?? ''),
+);
+const showVersionManageButton = computed(
+  () => props.versionManagementEnabled && props.displayVersions.length > 1,
+);
+
+function openVersionManager() {
+  toolMenuOpen.value = false;
+  versionManagerOpen.value = true;
+}
 const regexUsageKey = computed(() => contentRegexUsageKey(props.displayAppId, props.displayIdentity));
 watch(
   () => [props.displayAppId, props.displayIdentity[0], props.displayVersions] as const,
@@ -671,6 +718,13 @@ defineExpose({ hideFooter, toggleFooter });
 
 .pc-reader-context-bar :deep(.pc-version-navigator) {
   flex: 0 0 auto;
+}
+
+.pc-reader-version-controls {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
 }
 
 .pc-reader-detail-card {

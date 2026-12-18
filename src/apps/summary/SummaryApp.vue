@@ -53,7 +53,9 @@
       :viewed-version-id="viewedEntryVersionId"
       @bagu="openSummaryBaguScan"
       @bottom="scrollToBottom"
+      @clear-version-reasonings="clearSummaryVersionReasonings(activeBook.id, activeEntry.id, $event)"
       @delete="removeEntry(activeBook.id, activeEntry.id)"
+      @delete-versions="removeSummaryVersions(activeBook.id, activeEntry.id, $event)"
       @edit="openEditEntry(activeBook.id, activeEntry.id)"
       @favorite="summary.toggleFavorite(activeBook.id, activeEntry.id)"
       @next="openEntry(activeBook.id, nextEntryId, true)"
@@ -1051,6 +1053,28 @@ function reparseFailedDraft() {
     warnings: parsed.warnings,
   });
   failedDraftRawOutput.value = '';
+}
+
+function removeSummaryVersions(bookId: string, entryId: string, versionIds: string[]) {
+  const result = summary.deleteEntryVersions(bookId, entryId, versionIds);
+  if (!result) {
+    toastr.warning('至少需要保留 1 个版本');
+    return;
+  }
+  const survivingViewed = result.entry.versions.some(version => version.id === viewedEntryVersionId.value)
+    ? viewedEntryVersionId.value
+    : result.activeVersion.id;
+  phone.replacePage('entry', result.entry.title, {
+    bookId,
+    entryId,
+    versionId: survivingViewed,
+  });
+  toastr.success(`已删除 ${result.removedCount} 个总结版本`);
+}
+
+function clearSummaryVersionReasonings(bookId: string, entryId: string, versionIds: string[]) {
+  const result = summary.clearEntryVersionReasonings(bookId, entryId, versionIds);
+  if (result.removedCount > 0) toastr.success(`已清理 ${result.removedCount} 个版本的思维链`);
 }
 
 async function removeEntry(bookId: string, entryId: string) {
