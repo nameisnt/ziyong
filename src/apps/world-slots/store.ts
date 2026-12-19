@@ -264,6 +264,7 @@ export const useWorldSlotsStore = defineStore('world-slots', () => {
   const {
     data,
     inheritScope: inheritScopedData,
+    loading,
     rehydrateFromSettings: rehydrateScopedData,
     resetCurrentScope: resetScopedData,
     scopeKey,
@@ -331,9 +332,52 @@ export const useWorldSlotsStore = defineStore('world-slots', () => {
     }
   }
 
+  function waitForScopeLoaded(targetScopeKey: string) {
+    if (!loading.value || scopeKey.value !== targetScopeKey) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      let settled = false;
+      let timer: ReturnType<typeof window.setTimeout> | null = null;
+      let stopWatch: (() => void) | null = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) window.clearTimeout(timer);
+        stopWatch?.();
+        resolve();
+      };
+      stopWatch = watch(
+        () => [loading.value, scopeKey.value] as const,
+        ([isLoading, currentKey]) => {
+          if (!isLoading || currentKey !== targetScopeKey) finish();
+        },
+      );
+      timer = window.setTimeout(finish, 5000);
+      if (!loading.value || scopeKey.value !== targetScopeKey) finish();
+    });
+  }
+
+  function hasUnadoptedWorldbookEntry(book: unknown) {
+    if (!book || typeof book !== 'object') return false;
+    const entries = (book as { entries?: Record<string, WorldBookEntry> }).entries;
+    if (!entries || typeof entries !== 'object') return false;
+    const boundEntryIds = new Set(
+      data.value.slots.map(slot => slot.worldEntryId).filter((id): id is number => id != null),
+    );
+    return Object.entries(entries).some(([key, entry]) => {
+      if (!entry || typeof entry !== 'object') return false;
+      const entryId = Number(key);
+      if (!Number.isFinite(entryId) || boundEntryIds.has(entryId) || getEntrySlotId(entry)) return false;
+      const fields = readSlotFields(entry);
+      return !data.value.slots.some(slot => _.isEqual(readSlotFields(createWorldEntry(slot, 0)), fields));
+    });
+  }
+
   function refreshFromWorldbook() {
     const targetScope = scopeKey.value;
-    const task = syncTail.then(() => readWorldbookChanges(targetScope));
+    const task = syncTail.then(async () => {
+      await waitForScopeLoaded(targetScope);
+      await readWorldbookChanges(targetScope);
+    });
     syncTail = task.catch(() => {});
     return task;
   }
@@ -654,6 +698,7 @@ export const useWorldSlotsStore = defineStore('world-slots', () => {
     syncStatus.value = 'syncing';
 
     const task = syncTail.then(async () => {
+      await waitForScopeLoaded(targetScopeKey);
       if (!isRequestCurrent(requestId, targetScopeKey)) return skippedResult();
       await readWorldbookChanges(targetScopeKey);
       if (conflicts.value.length) throw new Error('槽位与世界书内容冲突，请先选择保留内容');
@@ -705,10 +750,14 @@ export const useWorldSlotsStore = defineStore('world-slots', () => {
     autoSyncStarted = true;
     worldbookSubscription = onTavernEvent('WORLDINFO_UPDATED', (name, book) => {
       if (name !== WORLD_SLOTS_BOOK_NAME || book === writingBook) return;
-      void refreshFromWorldbook().catch(error => {
-        syncError.value = error instanceof Error ? error.message : String(error);
-        syncStatus.value = 'error';
-      });
+      void refreshFromWorldbook()
+        .then(() => {
+          if (hasUnadoptedWorldbookEntry(book)) queueAutoSync();
+        })
+        .catch(error => {
+          syncError.value = error instanceof Error ? error.message : String(error);
+          syncStatus.value = 'error';
+        });
     });
     void syncScopeWithRetry(scopeKey.value);
   }

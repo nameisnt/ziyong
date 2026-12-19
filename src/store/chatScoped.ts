@@ -134,8 +134,45 @@ function createWriteTracker(onMutate: () => void) {
     const proxy = new Proxy(underlying, {
       get(obj, prop) {
         if (prop === WRITE_PROXY_RAW) return obj;
+        // Vue 内部响应式标志（如 __v_raw / __v_isReactive）必须原样透传，
+        // 否则 toRaw(proxy) 会拿到二次包装后的 Proxy，导致 [...arr] 迭代依赖追踪失效。
+        if (typeof prop === 'string' && prop.startsWith('__v_')) {
+          return Reflect.get(obj, prop, obj);
+        }
         const val = Reflect.get(obj, prop, obj);
+        if (isArray && prop === Symbol.iterator && typeof val === 'function') {
+          return () => {
+            const iterator = (val as () => Iterator<unknown>).call(obj);
+            return {
+              [Symbol.iterator]() {
+                return this;
+              },
+              next() {
+                const step = iterator.next();
+                return step.done ? step : { done: false, value: wrap(step.value) };
+              },
+            };
+          };
+        }
         if (isArray && typeof prop === 'string' && typeof val === 'function') {
+          if (prop === 'values' || prop === 'entries') {
+            return () => {
+              const iterator = (val as () => Iterator<unknown>).call(obj);
+              return {
+                [Symbol.iterator]() {
+                  return this;
+                },
+                next() {
+                  const step = iterator.next();
+                  if (step.done) return step;
+                  if (prop === 'entries' && Array.isArray(step.value)) {
+                    return { done: false, value: [step.value[0], wrap(step.value[1])] };
+                  }
+                  return { done: false, value: wrap(step.value) };
+                },
+              };
+            };
+          }
           if (ARRAY_MUTATOR_METHODS.has(prop)) {
             return (...args: unknown[]) => {
               const normalizedArgs =

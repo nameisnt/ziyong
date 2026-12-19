@@ -188,19 +188,38 @@ test('chatScoped writeTracker replaces deep watch and catches deep mutations acr
   await vue.nextTick();
   timers.length = 0;
 
+  const spreadIds = vue.computed(() => [...scope.data.value.entries].map(item => `${item.id}:${item.favorite}`));
+  assert.deepEqual(spreadIds.value, []);
+
   scope.data.value.entries.push({ id: 'a', favorite: false });
   assert.equal(timers.length, 1);
   assert.equal(timers[0].ms, 900);
+  await vue.nextTick();
+  assert.deepEqual(spreadIds.value, ['a:false']);
 
   scope.data.value.entries.find(item => item.id === 'a').favorite = true;
   assert.equal(timers.length, 2);
+  await vue.nextTick();
+  assert.deepEqual(spreadIds.value, ['a:true']);
 
-  scope.data.value.entries.filter(item => item.id === 'a')[0].favorite = false;
+  for (const item of scope.data.value.entries) {
+    item.favorite = false;
+  }
   assert.equal(timers.length, 3);
+  await vue.nextTick();
+  assert.deepEqual(spreadIds.value, ['a:false']);
+
+  scope.data.value.entries.filter(item => item.id === 'a')[0].favorite = true;
+  assert.equal(timers.length, 4);
+  await vue.nextTick();
+  assert.deepEqual(spreadIds.value, ['a:true']);
 
   scope.data.value.entries.splice(0, 1);
-  assert.equal(timers.length, 4);
+  assert.equal(timers.length, 5);
   assert.equal(scope.data.value.entries.length, 0);
+  await vue.nextTick();
+  assert.deepEqual(spreadIds.value, []);
+  assert.equal(vue.toRaw(scope.data.value) === vue.toRaw(vue.toRaw(scope.data.value)), true);
 });
 
 test('chatScoped debounces at 900ms, yields async uploads, and PhoneOverlay flushes pending saves on hide', async () => {

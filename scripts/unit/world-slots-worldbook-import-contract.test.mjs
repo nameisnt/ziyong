@@ -67,3 +67,11 @@ test('the sync toast reports adopted entries and cleaned foreign ones', () => {
   assert.match(body, /result\.foreignRemoved/u);
   assert.match(body, /toastr\.info/u);
 });
+
+test('WORLDINFO_UPDATED auto-adopts newly added entries and waits for async scope file hydration', async () => {
+  assert.match(source, /await waitForScopeLoaded\(targetScope\)/u);
+  assert.match(source, /await waitForScopeLoaded\(targetScopeKey\)/u);
+  assert.match(source, /if \(hasUnadoptedWorldbookEntry\(book\)\) queueAutoSync\(\)/u);
+  const apiSource = await readFile(new URL('../../src/apps/worldbook-link/api.ts', import.meta.url), 'utf8');
+  assert.match(apiSource, /delete copy\.sillytavernPhoneSlotId;/u);
+});

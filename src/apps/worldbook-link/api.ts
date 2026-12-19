@@ -745,6 +745,11 @@ async function duplicateWorldbookEntryRaw(bookName: string, uid: number, patch: 
   const copy = structuredClone(sourcePair[1] as RawWorldbookEntry);
   copy.uid = nextUid;
   if ('id' in copy) copy.id = nextUid;
+  // 复制条目必须剥离世界书槽位归属标记，否则同步《当前聊天》时会按重复槽位误删副本。
+  delete copy.sillytavernPhoneSlotId;
+  if (copy.extensions && typeof copy.extensions === 'object' && !Array.isArray(copy.extensions)) {
+    delete (copy.extensions as Record<string, unknown>).sillytavernPhoneSlotId;
+  }
   applyRawEntryPatch(copy, patch);
 
   if (Array.isArray(rawEntries)) rawEntries.push(copy);
