@@ -4,6 +4,14 @@ export const RUNNING_VERSION = manifest.version;
 export const RELEASE_SEEN_FIELD = 'sillytavern_phone_last_seen_release';
 export const RELEASE_HISTORY = [
   {
+    version: '1.2.34',
+    notes: [
+      '修复聊天作用域按需写入代理导致数组展开（如世界书槽位等列表）在新增条目后不自动刷新的回归问题。',
+      '世界书槽位支持在页面保持打开时自动收进《当前聊天》世界书新增的条目，并在同步前等待当前聊天分文件异步加载完成，避免竞态误清理。',
+      '修复在「世界书管理」中复制《当前聊天》条目时沿用旧槽位标记导致副本被同步误删的问题。',
+    ],
+  },
+  {
     version: '1.2.33',
     notes: [
       '彻底消除大存档下的界面卡顿：改用按需写入监听替代全树深扫描，并跳过只读提示词回放快照的冗余响应式代理与全量比对，切换版本与收藏即时响应。',
