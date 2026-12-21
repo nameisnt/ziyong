@@ -1,12 +1,13 @@
 import type { PhoneContentConversionSource } from '@/core/appRegistry';
 import { useDiaryStore } from '@/store/diary';
-import { useExtrasStore } from '@/store/extras';
-import { useForumStore } from '@/store/forum';
+import { resolveExtraTypeName, useExtrasStore } from '@/store/extras';
+import { resolveForumTypeName, useForumStore } from '@/store/forum';
 import { useLettersStore } from '@/store/letters';
 import { defaultReaderBodyRule, normalizeArchivedMessage, useReaderStore } from '@/store/reader';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
+import { usePromptStore } from '@/store/prompts';
 import { useSummaryStore } from '@/store/summary';
-import { useTheaterStore } from '@/store/theater';
+import { resolveTheaterTypeName, useTheaterStore } from '@/store/theater';
 import { getRegexRulesByIds } from '@/util/regexDisplay';
 import { transformReaderMessages } from '@/util/readerRegex';
 import { getChatMessagesSafe } from '@/util/runtime';
@@ -84,24 +85,34 @@ export function createDiaryContentSources(): PhoneContentConversionSource[] {
 
 export function createExtrasContentSources(): PhoneContentConversionSource[] {
   const extras = useExtrasStore();
-  return extras.books.flatMap(book =>
-    book.chapters.map(chapter => ({
+  const prompts = usePromptStore();
+  return extras.books.flatMap(book => {
+    const typeName = resolveExtraTypeName(book, id => {
+      const prompt = prompts.getTypePrompt(id);
+      return prompt?.domain === 'extras' ? prompt.name : undefined;
+    });
+    return book.chapters.map(chapter => ({
       appId: 'extras',
       appName: '番外',
       content: chapter.content,
       displayMode: 'markdown',
       entryId: chapter.id,
       sourceLabel: `${book.title} · 第 ${chapter.chapterNumber} 章`,
-      tags: [book.typeName].filter(Boolean),
+      tags: [typeName].filter(Boolean),
       title: chapter.title,
-    })),
-  );
+    }));
+  });
 }
 
 export function createForumContentSources(): PhoneContentConversionSource[] {
   const forum = useForumStore();
-  return forum.boards.flatMap(board =>
-    board.threads.map(thread => ({
+  const prompts = usePromptStore();
+  return forum.boards.flatMap(board => {
+    const typeName = resolveForumTypeName(board, id => {
+      const prompt = prompts.getTypePrompt(id);
+      return prompt?.domain === 'forum-board' ? prompt.name : undefined;
+    });
+    return board.threads.map(thread => ({
       appId: 'forum',
       appName: '论坛',
       content: [
@@ -115,24 +126,28 @@ export function createForumContentSources(): PhoneContentConversionSource[] {
       displayMode: 'markdown',
       entryId: thread.id,
       sourceLabel: board.name,
-      tags: [board.typeName].filter(Boolean),
+      tags: [typeName].filter(Boolean),
       title: thread.title,
-    })),
-  );
+    }));
+  });
 }
 
 export function createTheaterContentSources(): PhoneContentConversionSource[] {
+  const prompts = usePromptStore();
   const theater = useTheaterStore();
-  return theater.entries.map(entry => ({
-    appId: 'theater',
-    appName: '小剧场',
-    content: entry.content,
-    displayMode: 'markdown',
-    entryId: entry.id,
-    sourceLabel: entry.typeName,
-    tags: [entry.typeName].filter(Boolean),
-    title: entry.title,
-  }));
+  return theater.entries.map(entry => {
+    const typeName = resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name);
+    return {
+      appId: 'theater',
+      appName: '小剧场',
+      content: entry.content,
+      displayMode: 'markdown',
+      entryId: entry.id,
+      sourceLabel: typeName,
+      tags: [typeName].filter(Boolean),
+      title: entry.title,
+    };
+  });
 }
 
 export function createLettersContentSources(): PhoneContentConversionSource[] {

@@ -24,6 +24,27 @@
         </button>
       </div>
 
+      <div class="pc-list-row pc-theme-system-row">
+        <span class="pc-entry-copy">
+          <strong>
+            {{ t`跟随系统日夜` }}
+            <InfoHint
+              text="开启后，打开插件或系统切换深浅色时会自动同步日间/夜间方案；你仍可随时点击顶部月亮/太阳按钮临时切换。"
+            />
+          </strong>
+          <small>{{ systemThemeStatusLabel }}</small>
+        </span>
+        <label class="pc-toggle">
+          <input
+            :checked="settings.followSystemTheme"
+            type="checkbox"
+            aria-label="跟随系统日夜"
+            @change="onToggleFollowSystemTheme"
+          />
+          <span aria-hidden="true"></span>
+        </label>
+      </div>
+
       <section class="pc-theme-preview" :style="previewStyle">
         <div class="pc-preview-status">
           <strong>10:08</strong>
@@ -454,7 +475,16 @@ import { reportFailure } from '@/util/feedback';
 type ThemeView = 'root' | 'icons' | 'advanced';
 const settingsStore = useSettingsStore();
 const phone = usePhoneStore();
-const { settings } = storeToRefs(settingsStore);
+const { settings, systemTheme } = storeToRefs(settingsStore);
+const systemThemeStatusLabel = computed(() => {
+  if (systemTheme.value === 'dark') return '当前系统检测：夜间';
+  if (systemTheme.value === 'light') return '当前系统检测：日间';
+  return '当前环境未提供系统深浅色信号';
+});
+
+function onToggleFollowSystemTheme(event: Event) {
+  settingsStore.setFollowSystemTheme((event.target as HTMLInputElement).checked);
+}
 const view = ref<ThemeView>('root');
 const selectedAppId = ref('');
 const themeInputEl = ref<HTMLInputElement | null>(null);

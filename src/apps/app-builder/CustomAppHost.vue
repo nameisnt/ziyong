@@ -1152,11 +1152,8 @@ const regenerateFailedDraft = useFailedDraftRegeneration({
 }
 
 .pc-extract-save-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 3;
   padding: 10px 0;
-  background: var(--pc-bg);
+  background: transparent;
 }
 
 .pc-custom-entry-row {
@@ -1196,11 +1193,8 @@ const regenerateFailedDraft = useFailedDraftRegeneration({
 }
 
 .pc-custom-selection-actions {
-  position: sticky;
-  z-index: 4;
-  bottom: 0;
   padding: 10px 0;
-  background: var(--pc-bg);
+  background: transparent;
 }
 
 .pc-custom-visible-actions {

@@ -203,7 +203,7 @@ import { useGenerationReplaySession } from '@/composables/useGenerationReplaySes
 import type { ForumThreadGenerateConfig } from '@/core/forumGeneration';
 import { getRegisteredPhoneGenerationAdapter } from '@/core/appRegistry';
 import { buildGenerationPreview, captureGenerationPrompt } from '@/core/generationService';
-import { useForumStore } from '@/store/forum';
+import { resolveForumTypeName, useForumStore } from '@/store/forum';
 import { usePhoneStore } from '@/store/phone';
 import { usePromptStore } from '@/store/prompts';
 import { useSettingsStore } from '@/store/settings';
@@ -862,12 +862,18 @@ function buildThreadOutputFormat() {
   return prompts.resolveOutputFormat('forum.thread');
 }
 
+function resolveForumPromptName(typeId: string) {
+  const prompt = prompts.getTypePrompt(typeId);
+  return prompt?.domain === 'forum-board' ? prompt.name : undefined;
+}
+
 function buildThreadGenerationConfig(): ForumThreadGenerateConfig {
   const board = threadGenerationBoard.value;
   if (!board && threadGenerationDraft.boardNameMode === 'fixed' && !threadGenerationDraft.boardName.trim()) {
     throw new Error('请填写固定板块名称，或切换为 AI 生成');
   }
   const selectedType = forumBoardTypePrompts.value.find(prompt => prompt.id === threadGenerationDraft.boardTypeId);
+  const resolvedBoardTypeName = board ? resolveForumTypeName(board, resolveForumPromptName) : '';
   return {
     appPrompt: prompts.appPrompts.forum,
     boardTypePrompt: board ? resolveForumBoardTypePrompt(board) : threadGenerationDraft.boardTypePrompt,
@@ -876,7 +882,7 @@ function buildThreadGenerationConfig(): ForumThreadGenerateConfig {
       board?.name || (threadGenerationDraft.boardNameMode === 'fixed' ? threadGenerationDraft.boardName.trim() : ''),
     boardTypeId: board?.typeId || selectedType?.id || '',
     boardTypeName:
-      board?.typeName || selectedType?.name || (threadGenerationDraft.boardTypePrompt.trim() ? '自定义' : ''),
+      resolvedBoardTypeName || selectedType?.name || (threadGenerationDraft.boardTypePrompt.trim() ? '自定义' : ''),
     existingThreadContent: '',
     mode: forumThreadGenerationMode.value,
     outputFormat: buildThreadOutputFormat(),

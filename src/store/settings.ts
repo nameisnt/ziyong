@@ -10,6 +10,7 @@ import {
   type ThemeMode,
 } from '@/type/settings';
 import { commitSettingsResourceDeletion } from '@/util/settingsResourceTransaction';
+import { detectSystemTheme, subscribeSystemTheme } from '@/util/systemTheme';
 import { getExternalApiPreset, normalizeExternalApiUrl } from '@/util/textProvider';
 import { validateInplace } from '@/util/zod';
 // eslint-disable-next-line import-x/no-nodejs-modules
@@ -228,6 +229,7 @@ function normalizeSettings(rawSettings: unknown) {
 
 export const useSettingsStore = defineStore('settings', () => {
   const settings = ref(normalizeSettings(_.get(extension_settings, setting_field)));
+  const systemTheme = ref<ThemeMode | null>(detectSystemTheme());
 
   function persist(newSettings: typeof settings.value) {
     const nextSettings = validateInplace(Settings, klona(newSettings));
@@ -255,6 +257,29 @@ export const useSettingsStore = defineStore('settings', () => {
     settings.value.theme = theme;
     normalizeThemeProfileAssets(settings.value, settings.value.themeProfiles[theme]);
     applyThemeProfile(settings.value, settings.value.themeProfiles[theme]);
+  }
+
+  function syncThemeWithSystem(nextSystemTheme?: ThemeMode | null) {
+    const resolved = nextSystemTheme === undefined ? detectSystemTheme() : nextSystemTheme;
+    systemTheme.value = resolved;
+    if (!settings.value.followSystemTheme || !resolved) return;
+    setTheme(resolved);
+  }
+
+  function setFollowSystemTheme(enabled: boolean) {
+    settings.value.followSystemTheme = enabled;
+    if (enabled) syncThemeWithSystem();
+  }
+
+  function installSystemThemeSync() {
+    syncThemeWithSystem();
+    return subscribeSystemTheme(nextTheme => {
+      syncThemeWithSystem(nextTheme);
+    });
+  }
+
+  if (settings.value.followSystemTheme && systemTheme.value) {
+    setTheme(systemTheme.value);
   }
 
   function setExternalProfilesLayout(layout: PhoneSettings['externalProfilesLayout']) {
@@ -786,15 +811,18 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function rehydrateFromSettings() {
     settings.value = normalizeSettings(_.get(extension_settings, setting_field));
+    syncThemeWithSystem(detectSystemTheme());
   }
 
   return {
     settings,
+    systemTheme,
     clearCustomFont,
     createExternalApiProfile,
     createTimekeeperCalendarTemplate,
     deleteExternalApiProfile,
     deleteTimekeeperCalendarTemplate,
+    installSystemThemeSync,
     rehydrateFromSettings,
     resetFontFamily,
     resetFloatBallPosition,
@@ -835,7 +863,9 @@ export const useSettingsStore = defineStore('settings', () => {
     setActiveExternalApiProfile,
     setExternalApiProfilePreset,
     setExternalProfilesLayout,
+    setFollowSystemTheme,
     setTheme,
+    syncThemeWithSystem,
     setAppThemeOverride,
     setVisualAccentColor,
     setVisualRadius,

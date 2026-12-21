@@ -29,6 +29,14 @@ import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const extrasField = 'sillytavern_phone_extras';
 
+export function resolveExtraTypeName(
+  source: { typeId?: string; typeName?: string },
+  resolvePromptName?: (typeId: string) => string | undefined,
+) {
+  const liveName = source.typeId ? resolvePromptName?.(source.typeId)?.trim() : '';
+  return liveName || source.typeName?.trim() || '未分类番外';
+}
+
 function nowIso() {
   return new Date().toISOString();
 }

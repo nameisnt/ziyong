@@ -650,15 +650,10 @@ function quickPhraseLabel(text: string) {
 }
 
 .pc-generation-actions {
-  position: sticky;
-  bottom: -4px;
-  z-index: 4;
   display: flex;
   flex-wrap: nowrap;
-  margin-top: 14px;
-  padding: 10px 0 8px;
-  border-top: 1px solid color-mix(in srgb, var(--pc-border) 72%, transparent 28%);
-  background: var(--pc-bg);
+  margin-top: 16px;
+  background: transparent;
   justify-content: flex-end;
 }
 

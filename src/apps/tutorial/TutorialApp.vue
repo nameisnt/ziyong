@@ -423,13 +423,10 @@ async function copyCode(code: string) {
 }
 
 .pc-tutorial-filter-band {
-  position: sticky;
-  z-index: 3;
-  top: 0;
   display: grid;
   gap: 10px;
   padding-bottom: 10px;
-  background: var(--pc-bg);
+  background: transparent;
 }
 
 .pc-tutorial-categories {

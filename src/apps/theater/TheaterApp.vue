@@ -261,7 +261,7 @@ import { buildTheaterGenerateConfig, buildTheaterVersionSplitPrompt } from './ge
 import { usePhoneStore } from '@/store/phone';
 import { usePromptStore } from '@/store/prompts';
 import { useSettingsStore } from '@/store/settings';
-import { useTheaterStore } from '@/store/theater';
+import { resolveTheaterTypeName, useTheaterStore } from '@/store/theater';
 import type { FailedGenerationDraft, GenerationReplaySnapshot, HiddenGenerationRecord } from '@/type/generation';
 import type { TheaterEntry, TheaterRenderMode } from '@/type/theater';
 import { canOpenBaguScan } from '@/util/baguScanGate';
@@ -527,6 +527,10 @@ const typeUsageCounts = computed(() => {
   }
   return counts;
 });
+function getEntryTypeName(entry: { typeId?: string; typeName?: string }) {
+  return resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name);
+}
+
 const historyTypeTabs = computed(() => {
   const groups = new Map<
     string,
@@ -538,7 +542,7 @@ const historyTypeTabs = computed(() => {
     }
   >();
   for (const entry of entries.value) {
-    const label = entry.typeName.trim() || '未分类小剧场';
+    const label = getEntryTypeName(entry);
     const key = label;
     const current = groups.get(key);
     if (current) {
@@ -621,7 +625,7 @@ const filteredTypePrompts = computed(() => {
         if (prompt.name.toLowerCase().includes(normalized)) return true;
         return entries.value.some(
           entry =>
-            (entry.typeId === prompt.id || entry.typeName === prompt.name) &&
+            (entry.typeId === prompt.id || (!prompts.getTypePrompt(entry.typeId ?? '') && entry.typeName === prompt.name)) &&
             `${entry.title}\n${entry.content}`.toLowerCase().includes(normalized),
         );
       })
@@ -660,10 +664,10 @@ const filteredEntries = computed(() => {
   const normalized = query.value.trim().toLowerCase();
   const activeTypeKeys = selectedHistoryTypeKeys.value;
   return detailEntries.value.filter(entry => {
-    const typeKey = entry.typeName.trim() || '未分类小剧场';
+    const typeKey = getEntryTypeName(entry);
     if (activeTypeKeys.size && !activeTypeKeys.has(typeKey)) return false;
     if (!normalized) return true;
-    return entry.title.toLowerCase().includes(normalized) || entry.typeName.toLowerCase().includes(normalized);
+    return entry.title.toLowerCase().includes(normalized) || typeKey.toLowerCase().includes(normalized);
   });
 });
 const generationPromptPreview = computed(() => {
@@ -748,7 +752,7 @@ watch(
       draft.renderMode = viewedEntry.value?.renderMode || 'markdown';
       draft.title = viewedEntry.value?.title || '';
       draft.typeId = activeEntry.value?.typeId || '';
-      draft.typeName = activeEntry.value?.typeName || '';
+      draft.typeName = activeEntry.value ? getEntryTypeName(activeEntry.value) : '';
     }
 
     if (current.page === 'generate' && previous?.page !== 'preview') {

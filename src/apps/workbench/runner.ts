@@ -10,8 +10,8 @@ import { useExternalProfileGenerationStore } from '@/apps/profiles/generationDra
 import { readExternalProfileTables } from '@/apps/profiles/externalBridge';
 import { useRelationshipStore } from '@/apps/relationship/store';
 import { useDiaryStore } from '@/store/diary';
-import { useExtrasStore } from '@/store/extras';
-import { useForumStore } from '@/store/forum';
+import { resolveExtraTypeName, useExtrasStore } from '@/store/extras';
+import { resolveForumTypeName, useForumStore } from '@/store/forum';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { useLettersStore } from '@/store/letters';
 import { usePromptStore } from '@/store/prompts';
@@ -221,11 +221,18 @@ function buildStepConfig(step: WorkbenchStep) {
     const generationIntent = resolveWorkbenchExtrasIntent(step.config.extrasChapterMode, targetChapter);
     const previousChapter =
       step.config.extrasChapterMode === '重写当前章节' ? book.chapters.at(-2) || null : targetChapter;
-    const selectedType = step.config.extrasTypeId ? usePromptStore().getTypePrompt(step.config.extrasTypeId) : null;
+    const prompts = usePromptStore();
+    const selectedType = step.config.extrasTypeId ? prompts.getTypePrompt(step.config.extrasTypeId) : null;
     if (step.config.extrasTypeId && !selectedType && !step.config.extrasTypePrompt.trim()) {
       throw new Error('番外类型提示词已不存在，请在工作台重新选择');
     }
-    const typeName = selectedType?.name || step.config.extrasTypeName.trim() || book.typeName;
+    const typeName =
+      selectedType?.name ||
+      step.config.extrasTypeName.trim() ||
+      resolveExtraTypeName(book, id => {
+        const prompt = prompts.getTypePrompt(id);
+        return prompt?.domain === 'extras' ? prompt.name : undefined;
+      });
     return {
       appPrompt: getPrompt(getExtrasPromptKey(generationIntent)),
       bookId: book.id,
@@ -245,13 +252,20 @@ function buildStepConfig(step: WorkbenchStep) {
 
   if (step.appId === 'forum') {
     const forum = useForumStore();
+    const prompts = usePromptStore();
     const board = step.config.forumBoardId ? forum.getBoard(step.config.forumBoardId) : null;
     const selectedType = step.config.forumBoardTypeId
-      ? usePromptStore().getTypePrompt(step.config.forumBoardTypeId)
+      ? prompts.getTypePrompt(step.config.forumBoardTypeId)
       : null;
     if (step.config.forumBoardTypeId && !selectedType && !step.config.forumBoardTypePrompt.trim()) {
       throw new Error('论坛板块类型提示词已不存在，请在工作台重新选择');
     }
+    const resolvedBoardTypeName = board
+      ? resolveForumTypeName(board, id => {
+          const prompt = prompts.getTypePrompt(id);
+          return prompt?.domain === 'forum-board' ? prompt.name : undefined;
+        })
+      : '';
     return {
       appPrompt: getPrompt('forum'),
       boardTypePrompt: board
@@ -261,7 +275,7 @@ function buildStepConfig(step: WorkbenchStep) {
       boardName: board?.name || step.config.forumBoardName.trim() || '工作台',
       boardTypeId: board?.typeId || selectedType?.id || '',
       boardTypeName:
-        board?.typeName ||
+        resolvedBoardTypeName ||
         selectedType?.name ||
         step.config.forumBoardTypeName.trim() ||
         (step.config.forumBoardTypePrompt.trim() ? '自定义' : ''),

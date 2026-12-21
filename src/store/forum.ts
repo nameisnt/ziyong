@@ -24,6 +24,17 @@ import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const forumField = 'sillytavern_phone_forum';
 
+export function resolveForumTypeName(
+  board: { typeId?: string; typeName?: string; typePrompt?: string },
+  resolvePromptName?: (typeId: string) => string | undefined,
+) {
+  const liveName = board.typeId ? resolvePromptName?.(board.typeId)?.trim() : '';
+  if (liveName) return liveName;
+  const savedName = board.typeName?.trim();
+  if (savedName) return savedName;
+  return board.typePrompt?.trim() ? '自定义' : '';
+}
+
 function nowIso() {
   return new Date().toISOString();
 }

@@ -19,6 +19,14 @@ import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 
 export const theaterField = 'sillytavern_phone_theater';
 
+export function resolveTheaterTypeName(
+  entry: { typeId?: string; typeName?: string },
+  resolvePromptName?: (typeId: string) => string | undefined,
+) {
+  const liveName = entry.typeId ? resolvePromptName?.(entry.typeId)?.trim() : '';
+  return liveName || entry.typeName?.trim() || '未分类小剧场';
+}
+
 function nowIso() {
   return new Date().toISOString();
 }

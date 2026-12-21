@@ -18,7 +18,7 @@ import { useEntryLibraryStore } from '@/apps/entry-library/store';
 import { useWorldSlotsStore, worldSlotPositionOptions } from '@/apps/world-slots/store';
 import { useSummaryStore } from '@/store/summary';
 import { useDiaryStore } from '@/store/diary';
-import { useExtrasStore } from '@/store/extras';
+import { resolveExtraTypeName, useExtrasStore } from '@/store/extras';
 import { useForumStore } from '@/store/forum';
 import { useLettersStore } from '@/store/letters';
 import { usePromptStore } from '@/store/prompts';
@@ -257,7 +257,10 @@ export function createExtrasContentReceiver(): PhoneContentReceiver {
           sourceMode: 'single',
           tavernPresetName: '',
           typeId: book.typeId || '',
-          typeName: book.typeName,
+          typeName: resolveExtraTypeName(book, id => {
+            const prompt = prompts.getTypePrompt(id);
+            return prompt?.domain === 'extras' ? prompt.name : undefined;
+          }),
           typePrompt: typePrompt?.domain === 'extras' ? typePrompt.prompt : '',
           userRequirement,
         } satisfies ExtraChapterGenerateConfig;

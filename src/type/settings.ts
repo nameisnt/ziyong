@@ -275,6 +275,7 @@ export type Settings = z.infer<typeof Settings>;
 export const Settings = z
   .object({
     theme: ThemeMode.default('light'),
+    followSystemTheme: z.boolean().default(false),
     fontFamily: z.string().default(''),
     customFont: CustomFontSettingsSchema.default(() => ({ ...DEFAULT_CUSTOM_FONT_SETTINGS, fonts: [] })),
     generation: GenerationDefaultsSchema.default(() => ({ ...DEFAULT_GENERATION_SETTINGS })),
@@ -314,6 +315,7 @@ export const Settings = z
   })
   .default(() => ({
     theme: 'light' as const,
+    followSystemTheme: false,
     fontFamily: '',
     customFont: { ...DEFAULT_CUSTOM_FONT_SETTINGS, fonts: [] },
     generation: { ...DEFAULT_GENERATION_SETTINGS },

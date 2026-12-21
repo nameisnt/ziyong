@@ -4,7 +4,7 @@
       ref="readerShell"
       actions-class="six"
       :content="viewedEntry.content"
-      :context-label="entry.typeName || t`未分类小剧场`"
+      :context-label="resolvedTypeName"
       custom-content
       display-app-id="theater"
       :display-identity="[entry.id, viewedVersionId]"
@@ -50,8 +50,8 @@
             compact
             active
             icon="fa-solid fa-masks-theater"
-            :label="entry.typeName || t`未分类小剧场`"
-            @click="$emit('filter-type', entry.typeName || t`未分类小剧场`)"
+            :label="resolvedTypeName"
+            @click="$emit('filter-type', resolvedTypeName)"
           />
         </div>
       </template>
@@ -105,6 +105,7 @@
 
 <script setup lang="ts">
 import { usePromptStore } from '@/store/prompts';
+import { resolveTheaterTypeName } from '@/store/theater';
 const prompts = usePromptStore();
 import CapsuleTag from '@/components/CapsuleTag.vue';
 import CatalogModal from '@/components/CatalogModal.vue';
@@ -129,6 +130,7 @@ const props = defineProps<{
 
 const viewedVersion = computed(() => props.entry.versions.find(version => version.id === props.viewedVersionId) ?? props.entry.versions.find(version => version.id === props.entry.activeVersionId));
 const cleanupSnapshot = computed(() => viewedVersion.value?.cleanup);
+const resolvedTypeName = computed(() => resolveTheaterTypeName(props.entry, id => prompts.getTypePrompt(id)?.name));
 
 const catalogOpen = defineModel<boolean>('catalogOpen', { required: true });
 

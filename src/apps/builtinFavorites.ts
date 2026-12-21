@@ -1,14 +1,15 @@
 import type { PhoneFavoriteItem } from '@/core/appRegistry';
 import { useDiaryStore } from '@/store/diary';
-import { useExtrasStore } from '@/store/extras';
+import { resolveExtraTypeName, useExtrasStore } from '@/store/extras';
 import { useForumStore } from '@/store/forum';
 import { useLettersStore } from '@/store/letters';
 import { usePhoneStore } from '@/store/phone';
 import { areChatScopeKeysEquivalent } from '@/store/chatScoped';
 import { parseChatScopeKey } from '@/util/chatArchive';
+import { usePromptStore } from '@/store/prompts';
 import { useReaderStore } from '@/store/reader';
 import { useSummaryStore } from '@/store/summary';
-import { useTheaterStore } from '@/store/theater';
+import { resolveTheaterTypeName, useTheaterStore } from '@/store/theater';
 
 function compactPreview(content: string) {
   return content.replace(/\s+/g, ' ').trim().slice(0, 96);
@@ -79,9 +80,14 @@ export function createDiaryFavoriteItems(): PhoneFavoriteItem[] {
 export function createExtrasFavoriteItems(): PhoneFavoriteItem[] {
   const extras = useExtrasStore();
   const phone = usePhoneStore();
+  const prompts = usePromptStore();
   const items: PhoneFavoriteItem[] = [];
 
   extras.books.forEach(book => {
+    const typeName = resolveExtraTypeName(book, id => {
+      const prompt = prompts.getTypePrompt(id);
+      return prompt?.domain === 'extras' ? prompt.name : undefined;
+    });
     book.chapters.forEach(chapter => {
       if (!chapter.favorite) return;
       items.push({
@@ -92,7 +98,7 @@ export function createExtrasFavoriteItems(): PhoneFavoriteItem[] {
         title: chapter.title,
         preview: compactPreview(chapter.content),
         bookTitle: book.title,
-        subtitle: `${book.typeName} · 第 ${chapter.chapterNumber} 章`,
+        subtitle: `${typeName} · 第 ${chapter.chapterNumber} 章`,
         updatedAt: chapter.updatedAt,
         exists: () => Boolean(extras.getChapter(book.id, chapter.id)),
         open: () =>
@@ -140,6 +146,7 @@ export function createForumFavoriteItems(): PhoneFavoriteItem[] {
 
 export function createTheaterFavoriteItems(): PhoneFavoriteItem[] {
   const phone = usePhoneStore();
+  const prompts = usePromptStore();
   const theater = useTheaterStore();
 
   return theater.entries
@@ -151,7 +158,7 @@ export function createTheaterFavoriteItems(): PhoneFavoriteItem[] {
       title: entry.title,
       preview: compactPreview(entry.content),
       bookTitle: '小剧场',
-      subtitle: entry.typeName,
+      subtitle: resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name),
       updatedAt: entry.updatedAt,
       exists: () => Boolean(theater.getEntry(entry.id)),
       open: () => phone.pushRoute('theater', 'entry', entry.title, { entryId: entry.id }, 'favorites'),

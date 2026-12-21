@@ -4,6 +4,7 @@ import { applyCurrentPhoneDataVersion } from '@/core/currentDataVersion';
 import { ensureNativeLauncher, syncNativeLauncherVisibility } from '@/core/nativeLauncher';
 import { ensurePhoneAppsRegistered } from '@/data/apps';
 import { usePhoneStore } from '@/store/phone';
+import { useSettingsStore } from '@/store/settings';
 import { useGenerationAliasesStore } from '@/store/generationAliases';
 import { useNativePresetGroups } from '@/apps/preset-manager/nativeGroups';
 import { usePresetLinkStore } from '@/apps/preset-link/store';
@@ -86,6 +87,8 @@ export function initPhoneLifecycle() {
     app.use(i18n);
     app.mount(root);
     const phone = usePhoneStore(pinia);
+    const stopSystemThemeSync = useSettingsStore(pinia).installSystemThemeSync();
+    app.onUnmount(stopSystemThemeSync);
     const stopBranchInheritance = installChatBranchInheritance(pinia, () => phone.syncCurrentTavernScope(true));
     app.onUnmount(stopBranchInheritance);
     void usePresetLinkStore(pinia).switchScope(phone.currentTavernScopeKey);

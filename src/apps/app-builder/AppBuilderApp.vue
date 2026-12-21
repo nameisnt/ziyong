@@ -691,11 +691,8 @@ async function deleteSelectedApps() {
 }
 
 .pc-app-builder-form-actions {
-  position: sticky;
-  z-index: 3;
-  bottom: 0;
   padding: 10px 0;
-  background: var(--pc-bg);
+  background: transparent;
 }
 
 .pc-visually-hidden {

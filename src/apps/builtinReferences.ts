@@ -3,8 +3,9 @@ import { useDiaryStore } from '@/store/diary';
 import { useExtrasStore } from '@/store/extras';
 import { useForumStore } from '@/store/forum';
 import { useLettersStore } from '@/store/letters';
+import { usePromptStore } from '@/store/prompts';
 import { useSummaryStore } from '@/store/summary';
-import { useTheaterStore } from '@/store/theater';
+import { resolveTheaterTypeName, useTheaterStore } from '@/store/theater';
 import type { ContentCleanupSnapshot, ContentVersionBase } from '@/type/contentVersion';
 import { resolveContentVersion } from '@/util/contentVersions';
 import type { GenerationReferenceItem } from '@/util/references';
@@ -164,10 +165,11 @@ export function createLettersReferenceTree() {
 }
 
 export function createTheaterReferenceTree() {
+  const prompts = usePromptStore();
   const theater = useTheaterStore();
   const groups = new Map<string, typeof theater.entries>();
   theater.entries.forEach(entry => {
-    const key = entry.typeName || '未分类小剧场';
+    const key = resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name);
     groups.set(key, [...(groups.get(key) || []), entry]);
   });
   return branch(
@@ -184,7 +186,7 @@ export function createTheaterReferenceTree() {
               floorEnd: lastSourceFloor(entry.generationRecord),
               id: `theater:entry:${entry.id}`,
               sourcePath: ['小剧场', typeName],
-              timeLabel: entry.typeName || typeName,
+              timeLabel: typeName,
               title: entry.title,
               updatedAt: entry.updatedAt,
             }),

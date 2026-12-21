@@ -239,12 +239,12 @@ import { useGenerationReplaySession } from '@/composables/useGenerationReplaySes
 import { getRegisteredPhoneGenerationAdapter } from '@/core/appRegistry';
 import { type ExtraChapterGenerationIntent, type ExtraChapterGenerationMode } from '@/core/extrasGeneration';
 import { buildGenerationPreview, captureGenerationPrompt } from '@/core/generationService';
-import { useExtrasStore } from '@/store/extras';
+import { resolveExtraTypeName, useExtrasStore } from '@/store/extras';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
 import { usePhoneStore } from '@/store/phone';
 import { usePromptStore } from '@/store/prompts';
 import { useSettingsStore } from '@/store/settings';
-import type { ExtraChapter } from '@/type/extra';
+import type { ExtraBook, ExtraChapter } from '@/type/extra';
 import type { FailedGenerationDraft } from '@/type/generation';
 import { canOpenBaguScan } from '@/util/baguScanGate';
 import { useDetailScroll } from '@/util/detailScroll';
@@ -861,12 +861,21 @@ const summaryEditorChapters = computed(() => {
   const ownChapterIds = new Set(summary?.coveredChapterIds || []);
   return orderedChapters.value.filter(chapter => ownChapterIds.has(chapter.id) || selectableChapterIds.has(chapter.id));
 });
+function resolveExtrasPromptName(typeId: string) {
+  const prompt = prompts.getTypePrompt(typeId);
+  return prompt?.domain === 'extras' ? prompt.name : undefined;
+}
+
+function getBookTypeName(book: Pick<ExtraBook, 'typeId' | 'typeName'>) {
+  return resolveExtraTypeName(book, resolveExtrasPromptName);
+}
+
 const shelfBooks = computed(() =>
   books.value.map(book => ({
     count: book.chapters.length,
     icon: 'fa-solid fa-book',
     id: book.id,
-    subtitle: `${book.typeName} · ${book.chapters.length} 章`,
+    subtitle: `${getBookTypeName(book)} · ${book.chapters.length} 章`,
     title: book.title,
   })),
 );
@@ -894,7 +903,7 @@ watch(
       chapterReplaySession.release();
     }
     if (current.page === 'book-editor') {
-      bookDraft.typeName = editingBook.value?.typeName || '';
+      bookDraft.typeName = editingBook.value ? getBookTypeName(editingBook.value) : '';
       bookDraft.title = editingBook.value?.title || '';
       if (!editingBook.value && previous?.page !== 'chapter-preview') {
         selectedReferences.value = [];
@@ -1048,7 +1057,7 @@ function resetChapterGenerationDraft(mode: typeof chapterGenerationDraft.mode) {
     extras.updateBook(book.id, {
       title: book.title,
       typeId: prompt.id,
-      typeName: book.typeName || prompt.name,
+      typeName: prompt.name,
       typePrompt: '',
     });
   }
@@ -1058,7 +1067,7 @@ function resetChapterGenerationDraft(mode: typeof chapterGenerationDraft.mode) {
   chapterGenerationDraft.singleMessageId = 0;
   chapterGenerationDraft.typeGroupId = prompt?.groupId || '';
   chapterGenerationDraft.typeId = prompt?.id || '';
-  chapterGenerationDraft.typeName = book?.typeName || prompt?.name || '';
+  chapterGenerationDraft.typeName = prompt?.name || book?.typeName || '';
   chapterGenerationDraft.typePrompt = prompt?.prompt || book?.typePrompt || '';
   chapterGenerationDraft.userRequirement = '';
   if (mode === '续写上一章' && book) {
@@ -1080,10 +1089,12 @@ function resetChapterGenerationDraft(mode: typeof chapterGenerationDraft.mode) {
     chapterGenerationDraft.summaryFormatHint =
       generationRecord.summaryFormatHint || chapterGenerationDraft.summaryFormatHint;
     chapterGenerationDraft.summaryRuleId = generationRecord.summaryRuleId || '';
+    const recordPrompt = generationRecord.typeId ? prompts.getTypePrompt(generationRecord.typeId) : null;
+    const liveRecordPrompt = recordPrompt?.domain === 'extras' ? recordPrompt : null;
     chapterGenerationDraft.typeId = generationRecord.typeId;
-    chapterGenerationDraft.typeName = generationRecord.typeName;
+    chapterGenerationDraft.typeName = liveRecordPrompt?.name || generationRecord.typeName;
     chapterGenerationDraft.typePrompt = generationRecord.typePrompt;
-    chapterGenerationDraft.typeGroupId = prompts.getTypePrompt(generationRecord.typeId)?.groupId || '';
+    chapterGenerationDraft.typeGroupId = liveRecordPrompt?.groupId || '';
     chapterGenerationDraft.userRequirement = generationRecord.userRequirement;
     selectedReferences.value = resolveSavedGenerationReferences(generationRecord.references);
     const legacyRangeText = formatMessageIdsAsRanges(generationRecord.sourceMessageIds);
