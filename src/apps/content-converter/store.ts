@@ -1,6 +1,7 @@
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
 import { extension_settings } from '@sillytavern/scripts/extensions';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { parsePrettified } from '@/util/zod';
 import type { PhoneContentConversionBatchMode } from '@/core/appRegistry';
 
@@ -34,15 +35,19 @@ export const useContentConversionHistoryStore = defineStore('content-conversion-
   );
   const records = computed(() => data.value.records);
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    _.set(
+      extension_settings,
+      contentConversionHistoryField,
+      ContentConversionHistorySettingsSchema.parse(klona(data.value)),
+    );
+    void saveSettingsDebounced();
+  }, 180);
+
   watch(
     data,
-    value => {
-      _.set(
-        extension_settings,
-        contentConversionHistoryField,
-        ContentConversionHistorySettingsSchema.parse(klona(value)),
-      );
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );

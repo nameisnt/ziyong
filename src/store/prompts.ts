@@ -7,6 +7,7 @@ import {
   type PhoneOutputParserField,
   type PhonePromptOutputFormat,
 } from '@/core/appRegistry';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { parsePrettified, validateInplace } from '@/util/zod';
 import type { ZodType } from 'zod';
 // eslint-disable-next-line import-x/no-nodejs-modules
@@ -414,10 +415,14 @@ export const usePromptStore = defineStore('prompts', () => {
     void saveSettingsDebounced();
   }
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    persist(data.value);
+  }, 180);
+
   watch(
     data,
-    nextData => {
-      persist(nextData);
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );

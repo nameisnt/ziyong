@@ -1,4 +1,3 @@
-import presetRaw from './assets/qiuqingzi-card-writer-preset.json?raw';
 import type { RawOrderedPrompt } from '@/core/generationService';
 
 type PresetPrompt = {
@@ -196,8 +195,25 @@ export function getCardWriterTaskStages(task: CardWriterTask, personaMode: 'mult
   ];
 }
 
-const preset = JSON.parse(presetRaw) as WriterPreset;
-const promptsById = new Map(preset.prompts.map(prompt => [String(prompt.identifier), prompt]));
+let cachedPresetState: { preset: WriterPreset; promptsById: Map<string, PresetPrompt> } | null = null;
+let presetLoadPromise: Promise<{ preset: WriterPreset; promptsById: Map<string, PresetPrompt> }> | null = null;
+
+async function loadCardWriterPreset() {
+  if (cachedPresetState) return cachedPresetState;
+  presetLoadPromise ??= import('./assets/qiuqingzi-card-writer-preset.json?raw')
+    .then(module => {
+      const preset = JSON.parse(module.default) as WriterPreset;
+      const promptsById = new Map(preset.prompts.map(prompt => [String(prompt.identifier), prompt]));
+      cachedPresetState = { preset, promptsById };
+      return cachedPresetState;
+    })
+    .catch(error => {
+      presetLoadPromise = null;
+      throw error;
+    });
+  return presetLoadPromise;
+}
+
 const TASK_SECTION_START = new Set(['【一般条目】', '【MVU条目】']);
 const TASK_SECTION_END = new Set(['【/一般条目】', '【/MVU条目】']);
 const markerNames = new Set([...TASK_SECTION_START, ...TASK_SECTION_END, '【/worldinfo】']);
@@ -239,13 +255,14 @@ function safeThinkingPrompt(id: string, selectedModules: string[]) {
   return null;
 }
 
-export function buildCardWriterOrderedPrompts(options: {
+export async function buildCardWriterOrderedPrompts(options: {
   assistantPrefillEnabled: boolean;
   chatMessages: ChatMessage[];
   modules: string[];
   userInput: string;
   worldbookContent: string;
 }) {
+  const { preset, promptsById } = await loadCardWriterPreset();
   const selectedModules = new Set(options.modules);
   const ordered: RawOrderedPrompt[] = [];
   const order = preset.prompt_order[0]?.order ?? [];

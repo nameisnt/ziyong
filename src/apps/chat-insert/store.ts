@@ -1,3 +1,4 @@
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
 import { extension_settings } from '@sillytavern/scripts/extensions';
@@ -51,13 +52,16 @@ export const useChatInsertStore = defineStore('chat-insert', () => {
     void saveSettingsDebounced();
   }
 
-  watch(settings, nextSettings => persist(nextSettings), { deep: true });
+  const debouncedPersist = createDebouncedPersist(() => persist(settings.value), 180);
+
+  watch(settings, () => debouncedPersist.schedule(), { deep: true });
 
   function resetTemplate() {
     settings.value.template = '{{references}}';
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     const next = readSettings(_.get(extension_settings, chatInsertField));
     configError.value = next.error;
     rawConfig.value = next.rawData;

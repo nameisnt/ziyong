@@ -888,12 +888,22 @@ export async function generateContent<TConfig, TResult, TSaveResult = { entityId
   }
 
   const textProvider = resolveTextProviderSettings(options.textProvider);
+  let lastStreamedRaw = '';
+  const captureRawOutput = (chunk: string) => {
+    if (chunk.trim()) lastStreamedRaw = chunk;
+    options.lifecycle?.onRawOutput?.(chunk);
+  };
+  const trackedLifecycle: GenerationLifecycle = {
+    ...options.lifecycle,
+    onRawOutput: captureRawOutput,
+  };
   return executeGenerationLifecycle({
     appId: adapter.appId,
-    lifecycle: options.lifecycle,
+    lifecycle: trackedLifecycle,
     rateLimitRpm: options.rateLimitRpm,
     shouldStream: options.generationDefaults.stream,
     task: async ({ abortSignal, generationId }) => {
+      lastStreamedRaw = '';
       const prepared = prepareGenerationRequest(adapter, config, options, generationId, textProvider);
       const replay = markRaw(
         createGenerationReplaySnapshot(
@@ -905,41 +915,70 @@ export async function generateContent<TConfig, TResult, TSaveResult = { entityId
         ),
       );
       const generationRecord = createHiddenGenerationRecord(adapter.actionId, replay);
-      const result = prepared.pluginPresetRecord
-        ? textProvider.mode === 'external'
-          ? await generateFromCapturedOrderedPrompts(
-              prepared.generateConfig,
-              textProvider,
-              prepared.phoneUserInput,
-              prepared.generationMacroVariables,
-              abortSignal,
-              options.lifecycle?.onRawOutput,
-              prepared.mvuSnapshot,
-            )
-          : await generateWithPluginPreset(
-              prepared.generateConfig,
-              prepared.phoneUserInput,
-              prepared.generationMacroVariables,
-              abortSignal,
-              prepared.mvuSnapshot,
-            )
-        : textProvider.mode === 'tavern'
-          ? await generateWithPhoneUserInput(
-              prepared.generateConfig,
-              prepared.phoneUserInput,
-              prepared.generationMacroVariables,
-              abortSignal,
-              prepared.mvuSnapshot,
-            )
-          : await generateFromCapturedOrderedPrompts(
-              prepared.generateConfig,
-              textProvider,
-              prepared.phoneUserInput,
-              prepared.generationMacroVariables,
-              abortSignal,
-              options.lifecycle?.onRawOutput,
-              prepared.mvuSnapshot,
-            );
+      let result: unknown;
+      try {
+        result = prepared.pluginPresetRecord
+          ? textProvider.mode === 'external'
+            ? await generateFromCapturedOrderedPrompts(
+                prepared.generateConfig,
+                textProvider,
+                prepared.phoneUserInput,
+                prepared.generationMacroVariables,
+                abortSignal,
+                captureRawOutput,
+                prepared.mvuSnapshot,
+              )
+            : await generateWithPluginPreset(
+                prepared.generateConfig,
+                prepared.phoneUserInput,
+                prepared.generationMacroVariables,
+                abortSignal,
+                prepared.mvuSnapshot,
+              )
+          : textProvider.mode === 'tavern'
+            ? await generateWithPhoneUserInput(
+                prepared.generateConfig,
+                prepared.phoneUserInput,
+                prepared.generationMacroVariables,
+                abortSignal,
+                prepared.mvuSnapshot,
+              )
+            : await generateFromCapturedOrderedPrompts(
+                prepared.generateConfig,
+                textProvider,
+                prepared.phoneUserInput,
+                prepared.generationMacroVariables,
+                abortSignal,
+                captureRawOutput,
+                prepared.mvuSnapshot,
+              );
+      } catch (error) {
+        const wasManuallyStopped =
+          abortSignal.aborted || (error instanceof DOMException && error.name === 'AbortError');
+        const partialRaw = lastStreamedRaw.trim() ? lastStreamedRaw : '';
+        if (wasManuallyStopped || !partialRaw) throw error;
+        // 移动端切后台或网络波动导致流式输出中途断开时，将已吐出的半截正文自动保留到失败草稿，避免白等一场。
+        const reason = error instanceof Error ? error.message : String(error);
+        const warnings = [`生成中途中断（已保留已输出的半截内容，可在草稿中编辑、重新解析或重试）：${reason}`];
+        const draft = options.createFailedDraft({
+          actionId: adapter.actionId,
+          appId: adapter.appId,
+          context: isRecord(prepared.parsedConfig) ? { ...prepared.parsedConfig } : {},
+          generationRecord,
+          rawOutput: partialRaw,
+          rawOutputSemantics: 'original-v1',
+          source: prepared.source.selection,
+          warnings,
+        });
+        return {
+          draft,
+          rawOutput: partialRaw,
+          rawOutputSemantics: 'original-v1',
+          source: prepared.source.selection,
+          status: 'failed',
+          warnings,
+        };
+      }
 
       abortSignal.throwIfAborted();
       const cleanedOutput = normalizeAndCleanGenerationResult(result);

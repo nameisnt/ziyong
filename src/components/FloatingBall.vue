@@ -3,7 +3,15 @@
     <button
       ref="buttonEl"
       type="button"
-      class="pc-float-ball"
+      :class="[
+        'pc-float-ball',
+        {
+          'is-dragging': dragging,
+          'is-edge-tucked': edgeTucked && edgeDockActive && !dragging,
+          'dock-left': dockSide === 'left',
+          'dock-right': dockSide === 'right',
+        },
+      ]"
       :style="buttonStyle"
       :title="t`打开功能性阅读器`"
       :aria-label="t`打开功能性阅读器`"
@@ -21,6 +29,13 @@
 <script setup lang="ts">
 import { usePhoneStore } from '@/store/phone';
 import { useSettingsStore } from '@/store/settings';
+import {
+  FLOAT_BALL_EDGE_HIDE_DELAY_MS,
+  isMobileFloatBallViewport,
+  resolveFloatBallPosition,
+  shouldFloatBallEdgeDock,
+  type FloatBallDockSide,
+} from '@/util/floatBallEdgeDock';
 import { storeToRefs } from 'pinia';
 
 const buttonEl = ref<HTMLButtonElement | null>(null);
@@ -31,6 +46,9 @@ const { isOpen } = storeToRefs(phone);
 
 const x = ref(0);
 const y = ref(0);
+const dockSide = ref<FloatBallDockSide>('right');
+const isMobileViewport = ref(isMobileFloatBallViewport());
+const edgeTucked = ref(false);
 const pointerId = ref<number | null>(null);
 const startX = ref(0);
 const startY = ref(0);
@@ -38,8 +56,12 @@ const originX = ref(0);
 const originY = ref(0);
 const dragging = ref(false);
 const suppressClickUntil = ref(0);
+let edgeHideTimer: number | null = null;
 
 const visible = computed(() => settings.value.floatBallEnabled && !isOpen.value);
+const edgeDockActive = computed(() =>
+  shouldFloatBallEdgeDock(settings.value.floatBallEdgeDockMode, isMobileViewport.value),
+);
 const buttonStyle = computed(() => ({
   left: `${x.value}px`,
   top: `${y.value}px`,
@@ -48,27 +70,61 @@ const buttonStyle = computed(() => ({
   background: settings.value.floatBallColor,
 }));
 
-function getDefaultPosition() {
-  const size = settings.value.floatBallSize;
-  return clampPosition(window.innerWidth - size - 24, window.innerHeight - size - 110);
+function clearEdgeHideTimer() {
+  if (edgeHideTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(edgeHideTimer);
+  }
+  edgeHideTimer = null;
 }
 
-function clampPosition(nextX: number, nextY: number) {
+function scheduleEdgeTuck() {
+  clearEdgeHideTimer();
+  if (typeof window === 'undefined') return;
+  if (!edgeDockActive.value || !visible.value || dragging.value) {
+    edgeTucked.value = false;
+    return;
+  }
+  edgeHideTimer = window.setTimeout(() => {
+    edgeHideTimer = null;
+    if (edgeDockActive.value && visible.value && !dragging.value && pointerId.value === null) {
+      edgeTucked.value = true;
+    }
+  }, FLOAT_BALL_EDGE_HIDE_DELAY_MS);
+}
+
+function clampPosition(nextX: number, nextY: number, snapToEdge = false) {
+  return resolveFloatBallPosition({
+    x: nextX,
+    y: nextY,
+    size: settings.value.floatBallSize,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    edgeDockActive: edgeDockActive.value,
+    snapToEdge,
+  });
+}
+
+function getDefaultPosition() {
   const size = settings.value.floatBallSize;
-  return {
-    x: Math.min(Math.max(12, nextX), Math.max(12, window.innerWidth - size - 12)),
-    y: Math.min(Math.max(12, nextY), Math.max(12, window.innerHeight - size - 12)),
-  };
+  return clampPosition(window.innerWidth - size - 24, window.innerHeight - size - 110, edgeDockActive.value);
 }
 
 function syncPositionFromSettings() {
   if (typeof window === 'undefined') return;
+  isMobileViewport.value = isMobileFloatBallViewport();
   const position =
     settings.value.floatBallX === null || settings.value.floatBallY === null
       ? getDefaultPosition()
-      : clampPosition(settings.value.floatBallX, settings.value.floatBallY);
+      : clampPosition(settings.value.floatBallX, settings.value.floatBallY, edgeDockActive.value);
   x.value = position.x;
   y.value = position.y;
+  dockSide.value = position.side;
+  if (!edgeDockActive.value) {
+    clearEdgeHideTimer();
+    edgeTucked.value = false;
+  } else if (!edgeTucked.value) {
+    scheduleEdgeTuck();
+  }
 }
 
 function persistPosition() {
@@ -76,10 +132,14 @@ function persistPosition() {
 }
 
 function openFromBall() {
+  clearEdgeHideTimer();
+  edgeTucked.value = false;
   phone.openPhone();
 }
 
 function onPointerDown(event: PointerEvent) {
+  clearEdgeHideTimer();
+  edgeTucked.value = false;
   pointerId.value = event.pointerId;
   startX.value = event.clientX;
   startY.value = event.clientY;
@@ -99,16 +159,22 @@ function onPointerMove(event: PointerEvent) {
   }
   if (!dragging.value) return;
 
-  const next = clampPosition(originX.value + deltaX, originY.value + deltaY);
+  const next = clampPosition(originX.value + deltaX, originY.value + deltaY, false);
   x.value = next.x;
   y.value = next.y;
+  dockSide.value = next.side;
 }
 
 function onPointerUp(event: PointerEvent) {
   if (pointerId.value !== event.pointerId) return;
   buttonEl.value?.releasePointerCapture?.(event.pointerId);
 
-  if (dragging.value) {
+  const wasDragging = dragging.value;
+  if (wasDragging) {
+    const snapped = clampPosition(x.value, y.value, edgeDockActive.value);
+    x.value = snapped.x;
+    y.value = snapped.y;
+    dockSide.value = snapped.side;
     persistPosition();
     suppressClickUntil.value = Date.now() + 300;
   }
@@ -117,8 +183,9 @@ function onPointerUp(event: PointerEvent) {
   window.setTimeout(
     () => {
       dragging.value = false;
+      scheduleEdgeTuck();
     },
-    dragging.value ? 300 : 0,
+    wasDragging ? 300 : 0,
   );
 }
 
@@ -126,7 +193,14 @@ function onPointerCancel(event: PointerEvent) {
   if (pointerId.value !== event.pointerId) return;
   buttonEl.value?.releasePointerCapture?.(event.pointerId);
   pointerId.value = null;
+  if (dragging.value && edgeDockActive.value) {
+    const snapped = clampPosition(x.value, y.value, true);
+    x.value = snapped.x;
+    y.value = snapped.y;
+    dockSide.value = snapped.side;
+  }
   dragging.value = false;
+  scheduleEdgeTuck();
 }
 
 function onClick(event: MouseEvent) {
@@ -137,13 +211,29 @@ function onClick(event: MouseEvent) {
 }
 
 watch(
-  () => [settings.value.floatBallX, settings.value.floatBallY, settings.value.floatBallSize],
+  () => [
+    settings.value.floatBallX,
+    settings.value.floatBallY,
+    settings.value.floatBallSize,
+    settings.value.floatBallEdgeDockMode,
+  ],
   () => syncPositionFromSettings(),
   { immediate: true },
 );
 
 watch(visible, nextVisible => {
-  if (nextVisible) syncPositionFromSettings();
+  if (nextVisible) {
+    edgeTucked.value = false;
+    syncPositionFromSettings();
+    scheduleEdgeTuck();
+  } else {
+    clearEdgeHideTimer();
+    edgeTucked.value = false;
+  }
+});
+
+onBeforeUnmount(() => {
+  clearEdgeHideTimer();
 });
 
 useEventListener(window, 'resize', syncPositionFromSettings);
@@ -157,12 +247,13 @@ useEventListener(document, 'visibilitychange', () => {
 .pc-float-ball-root {
   position: fixed;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
   z-index: 2147482000;
 }
 
 .pc-float-ball {
-  position: fixed;
+  position: absolute;
   display: inline-grid;
   place-items: center;
   border: 0;
@@ -175,16 +266,41 @@ useEventListener(document, 'visibilitychange', () => {
   cursor: pointer;
   font-size: 18px;
   transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+    left 220ms ease,
+    transform 240ms ease,
+    opacity 240ms ease,
+    box-shadow 220ms ease;
 }
 
-.pc-float-ball:hover {
+.pc-float-ball.is-dragging {
+  transition: none;
+}
+
+.pc-float-ball.is-edge-tucked {
+  opacity: 0.62;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+}
+
+.pc-float-ball.is-edge-tucked.dock-right {
+  transform: translateX(48%);
+}
+
+.pc-float-ball.is-edge-tucked.dock-left {
+  transform: translateX(-48%);
+}
+
+.pc-float-ball:not(.is-edge-tucked):hover {
   transform: translateY(-1px);
   box-shadow: 0 18px 34px rgba(0, 0, 0, 0.28);
 }
 
-.pc-float-ball:active {
+.pc-float-ball.is-edge-tucked:hover {
+  opacity: 1;
+  transform: translateX(0);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.24);
+}
+
+.pc-float-ball:not(.is-edge-tucked):active {
   transform: scale(0.97);
 }
 </style>

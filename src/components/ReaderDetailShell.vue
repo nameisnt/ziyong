@@ -220,6 +220,12 @@ import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import { usePhoneStore } from '@/store/phone';
 import { loadChineseConverter } from '@/util/chineseConversion';
 import { applyContentCleanup } from '@/util/contentCleanupApply';
+import {
+  buildReaderScrollKey,
+  clearReaderScrollPosition,
+  getReaderScrollPosition,
+  saveReaderScrollPosition,
+} from '@/util/readerScrollMemory';
 import { applyRegexDisplayRules, contentRegexUsageKey, getRegexRulesByIds } from '@/util/regexDisplay';
 
 const props = withDefaults(
@@ -403,7 +409,56 @@ const displayContent = computed(() => {
 const displayReasoning = computed(() => (simplified.value ? simplifyText.value(props.reasoning) : props.reasoning));
 const displayTitle = computed(() => (simplified.value ? simplifyText.value(props.title) : props.title));
 
-watch([() => props.content, () => props.title], () => void scrollContentToTop());
+const scrollMemoryKey = computed(() => buildReaderScrollKey(props.displayAppId, props.displayIdentity));
+let activeScrollEl: HTMLElement | null = null;
+let scrollSaveTimer: number | null = null;
+
+function flushCurrentScrollPosition() {
+  if (scrollSaveTimer !== null) {
+    window.clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = null;
+  }
+  if (activeScrollEl && scrollMemoryKey.value) {
+    saveReaderScrollPosition(scrollMemoryKey.value, activeScrollEl.scrollTop);
+  }
+}
+
+function handleReaderScroll() {
+  const key = scrollMemoryKey.value;
+  const scroller = activeScrollEl;
+  if (!key || !scroller) return;
+  if (scrollSaveTimer !== null) window.clearTimeout(scrollSaveTimer);
+  scrollSaveTimer = window.setTimeout(() => {
+    scrollSaveTimer = null;
+    saveReaderScrollPosition(key, scroller.scrollTop);
+  }, 140);
+}
+
+function bindReaderScroller() {
+  const nextScroller = shellEl.value?.querySelector<HTMLElement>('.pc-reader-content') ?? null;
+  if (nextScroller === activeScrollEl) return;
+  if (activeScrollEl) {
+    activeScrollEl.removeEventListener('scroll', handleReaderScroll);
+  }
+  activeScrollEl = nextScroller;
+  if (activeScrollEl) {
+    activeScrollEl.addEventListener('scroll', handleReaderScroll, { passive: true });
+  }
+}
+
+async function restoreOrResetReaderScroll() {
+  await nextTick();
+  bindReaderScroller();
+  const scroller = activeScrollEl;
+  if (!scroller) return;
+  const saved = getReaderScrollPosition(scrollMemoryKey.value);
+  scroller.scrollTop = saved > 0 ? saved : 0;
+}
+
+watch(
+  [scrollMemoryKey, () => props.content, () => props.title],
+  () => void restoreOrResetReaderScroll(),
+);
 
 const footerVisible = ref(false);
 const effectiveFooterVisible = computed(() => props.footerAlwaysVisible || footerVisible.value);
@@ -528,14 +583,15 @@ function runFooterAction(event: 'bottom' | 'catalog' | 'next' | 'previous' | 'to
       emit('catalog');
       break;
     case 'next':
+      flushCurrentScrollPosition();
       emit('next');
-      void scrollContentToTop();
       break;
     case 'previous':
+      flushCurrentScrollPosition();
       emit('previous');
-      void scrollContentToTop();
       break;
     case 'top':
+      clearReaderScrollPosition(scrollMemoryKey.value);
       emit('top');
       void scrollContentToTop();
       break;
@@ -660,14 +716,24 @@ async function toggleSimplified() {
 
 let toolResizeObserver: ResizeObserver | null = null;
 onMounted(() => {
-  nextTick(initializeToolPosition);
+  nextTick(() => {
+    initializeToolPosition();
+    void restoreOrResetReaderScroll();
+  });
   if (typeof ResizeObserver === 'function' && shellEl.value) {
     toolResizeObserver = new ResizeObserver(() => clampToolPosition());
     toolResizeObserver.observe(shellEl.value);
   }
 });
 
-onBeforeUnmount(() => toolResizeObserver?.disconnect());
+onBeforeUnmount(() => {
+  flushCurrentScrollPosition();
+  if (activeScrollEl) {
+    activeScrollEl.removeEventListener('scroll', handleReaderScroll);
+    activeScrollEl = null;
+  }
+  toolResizeObserver?.disconnect();
+});
 
 defineExpose({ hideFooter, toggleFooter });
 </script>

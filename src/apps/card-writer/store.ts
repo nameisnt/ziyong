@@ -1,3 +1,4 @@
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { validateInplace } from '@/util/zod';
 import { GenerationSourceModeSchema } from '@/type/settings';
 // eslint-disable-next-line import-x/no-nodejs-modules
@@ -53,11 +54,15 @@ function readSettings(raw: unknown) {
 export const useCardWriterStore = defineStore('card-writer', () => {
   const settings = ref(readSettings(_.get(extension_settings, cardWriterField, {})));
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    _.set(extension_settings, cardWriterField, readSettings(klona(settings.value)));
+    void saveSettingsDebounced();
+  }, 180);
+
   watch(
     settings,
-    nextSettings => {
-      _.set(extension_settings, cardWriterField, readSettings(klona(nextSettings)));
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );

@@ -1,5 +1,6 @@
 import { getCurrentChatScopeKey, readChatScopedEnvelope, useChatScopedDomain } from '@/store/chatScoped';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { parsePrettified } from '@/util/zod';
 import type { FailedGenerationDraft } from '@/type/generation';
 // eslint-disable-next-line import-x/no-nodejs-modules
@@ -54,12 +55,16 @@ export const useCustomAppsStore = defineStore('custom-apps', () => {
     void saveSettingsDebounced();
   }
 
+  const debouncedPersistGlobalData = createDebouncedPersist(() => {
+    _.set(extension_settings, customAppGlobalDataField, CustomAppContentDataSchema.parse(klona(globalData.value)));
+    void saveSettingsDebounced();
+  }, 180);
+
   watch(definitionSettings, persistDefinitions, { deep: true, flush: 'sync' });
   watch(
     globalData,
-    value => {
-      _.set(extension_settings, customAppGlobalDataField, CustomAppContentDataSchema.parse(klona(value)));
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersistGlobalData.schedule();
     },
     { deep: true },
   );

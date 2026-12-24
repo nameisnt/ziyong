@@ -25,13 +25,13 @@ test('relationship local CRUD has one dedicated browser scenario', () => {
   assert.match(scenario, /name !== 'relationship-crud'/);
 });
 
-test('relationship data is independent from external profiles and uses Mermaid layout', () => {
+test('relationship data is independent from external profiles and uses lightweight local SVG layout', () => {
   assert.match(store, /sillytavern_phone_relationships_mermaid/u);
   assert.match(retiredCleanup, /sillytavern_phone_relationships/u);
   assert.match(retiredCleanup, /delete record\[key\]/u);
   assert.doesNotMatch(store, /profileSheetKey|profileRowIndex/u);
-  assert.match(graph, /flowchart LR/u);
-  assert.match(graph, /mermaid\.render/u);
+  assert.match(graph, /renderRelationshipGraphSvg/u);
+  assert.doesNotMatch(graph, /import\('mermaid'\)/u);
   assert.doesNotMatch(catalog, /relationship-profile-reference/u);
 });
 

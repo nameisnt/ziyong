@@ -91,6 +91,21 @@
         </label>
         <template v-if="settings.floatBallEnabled">
           <div class="pc-setting-row">
+            <strong>
+              贴边半隐藏
+              <InfoHint text="松手后自动吸附到左/右边缘并半藏，减少遮挡正文；点露出的半圆仍可直接打开，按住拖动可调整位置。" />
+            </strong>
+            <select
+              v-model="settings.floatBallEdgeDockMode"
+              class="pc-select pc-select-compact"
+              aria-label="悬浮球贴边半隐藏"
+            >
+              <option value="mobile">仅移动端</option>
+              <option value="always">始终开启</option>
+              <option value="off">关闭</option>
+            </select>
+          </div>
+          <div class="pc-setting-row">
             <strong>尺寸</strong>
             <div class="pc-setting-control pc-float-size-control">
               <input v-model="settings.floatBallSize" aria-label="悬浮球尺寸" type="range" min="28" max="80" step="1" />

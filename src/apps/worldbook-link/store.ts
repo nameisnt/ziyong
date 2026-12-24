@@ -1,6 +1,7 @@
 import { getCurrentWorldbookGroups, getWorldbookEntries, setWorldbookEntryStates } from './api';
 import type { PhoneAppResetContext } from '@/core/appRegistry';
 import { areChatScopeKeysEquivalent, getCurrentChatScopeKey, isPlaceholderChatScopeKey } from '@/store/chatScoped';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { validateInplace } from '@/util/zod';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
@@ -82,11 +83,15 @@ export const useWorldbookLinkStore = defineStore('worldbook-link', () => {
   let pendingScopeRequest: WorldbookScopeRequest | null = null;
   let scopeWorker: Promise<void> | null = null;
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    _.set(extension_settings, worldbookLinkField, readSettings(klona(settings.value)));
+    void saveSettingsDebounced();
+  }, 180);
+
   watch(
     settings,
-    nextSettings => {
-      _.set(extension_settings, worldbookLinkField, readSettings(klona(nextSettings)));
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );

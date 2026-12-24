@@ -1017,7 +1017,7 @@ async function runStageSequence(
       buildReferenceText(),
     );
     try {
-      const messagesForStage: RawOrderedPrompt[] = buildCardWriterOrderedPrompts({
+      const messagesForStage: RawOrderedPrompt[] = await buildCardWriterOrderedPrompts({
         assistantPrefillEnabled: writerSettings.value.assistantPrefillEnabled,
         chatMessages,
         modules: stage.modules,

@@ -1,4 +1,5 @@
 import { syncPresetLibraryBinding } from './api';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { validateInplace } from '@/util/zod';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
@@ -162,11 +163,15 @@ export const useEntryLibraryStore = defineStore('entry-library', () => {
   const bindingSyncRevisions = new Map<string, number>();
   const bindingSyncPromises = new Map<string, Promise<void>>();
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    _.set(extension_settings, entryLibraryField, readSettings(klona(settings.value)));
+    void saveSettingsDebounced();
+  }, 180);
+
   watch(
     settings,
-    value => {
-      _.set(extension_settings, entryLibraryField, readSettings(klona(value)));
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );

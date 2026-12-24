@@ -272,6 +272,9 @@ const DEFAULT_TEXT_PROVIDER_SETTINGS: TextProviderSettings = {
 };
 
 export type Settings = z.infer<typeof Settings>;
+export const FloatBallEdgeDockMode = z.enum(['mobile', 'always', 'off']);
+export type FloatBallEdgeDockMode = z.infer<typeof FloatBallEdgeDockMode>;
+
 export const Settings = z
   .object({
     theme: ThemeMode.default('light'),
@@ -299,6 +302,7 @@ export const Settings = z
     homeIconAssets: z.array(HomeIconAssetSchema).default([]),
     externalProfilesLayout: z.enum(['horizontal', 'vertical']).default('horizontal'),
     floatBallEnabled: z.boolean().default(true),
+    floatBallEdgeDockMode: FloatBallEdgeDockMode.default('mobile'),
     floatBallSize: z.number().min(28).max(80).default(44),
     floatBallColor: z.string().default('#007aff'),
     floatBallX: z.number().nullable().default(null),
@@ -339,6 +343,7 @@ export const Settings = z
     homeIconAssets: [],
     externalProfilesLayout: 'horizontal' as const,
     floatBallEnabled: true,
+    floatBallEdgeDockMode: 'mobile' as const,
     floatBallSize: 44,
     floatBallColor: '#007aff',
     floatBallX: null,

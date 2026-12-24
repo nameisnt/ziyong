@@ -37,10 +37,8 @@ test('API settings use one ordered list without switching providers when a profi
   assert.match(providerFields, /buildTextProviderSelectionOptions/u);
 });
 
-test('relationship graph lazy-loads local Mermaid and exposes a real retry state', () => {
-  assert.match(mermaidGraph, /import\('mermaid'\)/u);
+test('relationship graph renders locally via escaped SVG without CDN or heavy Mermaid chunks', () => {
+  assert.match(mermaidGraph, /renderRelationshipGraphSvg/u);
   assert.doesNotMatch(mermaidGraph, /cdn\.jsdelivr\.net/u);
-  assert.match(mermaidGraph, /mermaidPromise = null/u);
-  assert.match(mermaidGraph, />重新加载</u);
-  assert.match(mermaidGraph, /正在加载关系图/u);
+  assert.doesNotMatch(mermaidGraph, /import\('mermaid'\)/u);
 });

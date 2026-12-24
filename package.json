@@ -1,6 +1,6 @@
 {
   "name": "sillytavern-phone-extension",
-  "version": "1.2.36",
+  "version": "1.2.37",
   "scripts": {
     "release:notes": "node scripts/release-notes.mjs",
     "hooks:install": "node scripts/install-hooks.mjs",
@@ -84,12 +84,10 @@
     "fflate": "0.8.2",
     "klona": "^2.0.6",
     "lodash": "4.17.21",
-    "mermaid": "^11.17.2",
     "pinia": "^3.0.4",
     "tailwindcss": "^4.3.5",
     "type-fest": "^4.41.0",
     "vue": "^3.5.48",
-    "vue-final-modal": "^4.5.6",
     "zod": "^4.6.7"
   }
 }

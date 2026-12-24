@@ -10,6 +10,7 @@ import {
   type ThemeMode,
 } from '@/type/settings';
 import { commitSettingsResourceDeletion } from '@/util/settingsResourceTransaction';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { detectSystemTheme, subscribeSystemTheme } from '@/util/systemTheme';
 import { getExternalApiPreset, normalizeExternalApiUrl } from '@/util/textProvider';
 import { validateInplace } from '@/util/zod';
@@ -243,10 +244,14 @@ export const useSettingsStore = defineStore('settings', () => {
     void saveSettingsDebounced();
   }
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    persist(settings.value);
+  }, 180);
+
   watch(
     settings,
-    new_settings => {
-      persist(new_settings);
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );
@@ -810,6 +815,7 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     settings.value = normalizeSettings(_.get(extension_settings, setting_field));
     syncThemeWithSystem(detectSystemTheme());
   }

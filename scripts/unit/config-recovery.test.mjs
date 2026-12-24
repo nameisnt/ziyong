@@ -32,6 +32,10 @@ async function loadChatInsertStore(settings, saveCalls) {
   let source = await readFile(new URL('../../src/apps/chat-insert/store.ts', import.meta.url), 'utf8');
   source = source
     .replace(
+      "import { createDebouncedPersist } from '@/util/debouncedPersist';",
+      'const createDebouncedPersist = fn => ({ schedule: fn, flush: fn, cancel: () => {}, dispose: () => {} });',
+    )
+    .replace(
       "import { saveSettingsDebounced } from '@sillytavern/script';",
       'const saveSettingsDebounced = () => { globalThis.__saveCalls.count += 1; };',
     )

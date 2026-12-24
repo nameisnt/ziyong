@@ -105,6 +105,7 @@ import type { PhoneAppDefinition } from '@/data/apps';
 import { APP_SVG_STROKE_PROFILES } from '@/data/appSvgIcons';
 import { getPaperTexture } from '@/data/paperTextures';
 import { flushPendingChatScopedDomains } from '@/store/chatScoped';
+import { flushPendingSettingsPersists } from '@/util/debouncedPersist';
 import { useFileRepositoryStore } from '@/store/fileRepository';
 import { usePhoneStore } from '@/store/phone';
 import { getCustomFontFamily, useSettingsStore } from '@/store/settings';
@@ -312,11 +313,13 @@ watch(isOpen, async nextIsOpen => {
 
 function handleVisibilityChange() {
   if (document.visibilityState === 'hidden') {
+    flushPendingSettingsPersists();
     flushPendingChatScopedDomains();
   }
 }
 
 function handlePageHide() {
+  flushPendingSettingsPersists();
   flushPendingChatScopedDomains();
 }
 
@@ -330,6 +333,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   window.removeEventListener('pagehide', handlePageHide);
+  flushPendingSettingsPersists();
   flushPendingChatScopedDomains();
   fileRepository.stopAutoSnapshots();
 });

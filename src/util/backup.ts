@@ -5,6 +5,7 @@ import { recoveryField } from '@/store/recovery';
 import { readerSettingsField } from '@/store/reader';
 import { usePluginPresetStore } from '@/store/pluginPresets';
 import {
+  flushPendingChatScopedDomains,
   getCurrentChatScopeKey,
   getEffectiveScopeDataSync,
   hydrateChatScopedEnvelopeForExport,
@@ -12,6 +13,7 @@ import {
   type ChatScopedEnvelope,
   type ChatScopedFileEntry,
 } from '@/store/chatScoped';
+import { flushPendingSettingsPersists } from '@/util/debouncedPersist';
 import {
   canUseChatScopedFileApi,
   deleteCachedChatScopeData,
@@ -557,6 +559,8 @@ export function buildPhoneBackup(
     worldbooks?: PhoneBackupWorldbook[];
   } = {},
 ): PhoneBackup {
+  flushPendingSettingsPersists();
+  flushPendingChatScopedDomains();
   const scopeKey = getCurrentChatScopeKey();
   const registeredDomains = getRegisteredPhoneBackupDomains();
   const domains = Object.fromEntries(
@@ -680,6 +684,8 @@ export async function downloadPhoneBackup() {
 }
 
 export function buildCurrentChatPhoneBackup(hydratedDomains?: Record<string, unknown>): PhoneBackup {
+  flushPendingSettingsPersists();
+  flushPendingChatScopedDomains();
   const scopeKey = getCurrentChatScopeKey();
   const registeredDomains = getRegisteredPhoneBackupDomains();
   const chatDomains = selectCurrentChatBackupDomains(registeredDomains);

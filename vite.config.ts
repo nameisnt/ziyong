@@ -51,7 +51,6 @@ export default defineConfig(({ mode }) => {
           { from: '@sillytavern/scripts/i18n', imports: ['t'] },
           { from: 'klona', imports: ['klona'] },
           { from: 'toastr', imports: [['default', 'toastr']] },
-          { from: 'vue-final-modal', imports: ['useModal'] },
           { from: 'zod', imports: ['z'] },
         ],
         dirs: [{ glob: './src/panel/composable', types: true }],
