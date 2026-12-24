@@ -110,9 +110,11 @@ function copy() {
 }
 
 .pc-workbench-copy-dialog {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   width: min(100%, 360px);
   max-height: 86%;
+  min-height: 0;
   overflow: hidden;
   gap: 12px;
 }
@@ -123,6 +125,8 @@ function copy() {
 
 .pc-workbench-copy-list {
   display: grid;
+  flex: 1 1 auto;
+  align-content: start;
   min-height: 0;
   overflow-y: auto;
 }

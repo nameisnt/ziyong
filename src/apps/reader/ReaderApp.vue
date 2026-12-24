@@ -1173,6 +1173,8 @@ function formatReaderBody(value: string) {
 .pc-reader-send-dialog {
   display: grid;
   width: min(100%, 340px);
+  max-height: 90%;
+  overflow-y: auto;
   gap: 10px;
   padding: 12px;
 }

@@ -112,6 +112,7 @@
       :custom-board-type-id="CUSTOM_BOARD_TYPE_ID"
       :generation-state="threadGenerationState"
       :inside-board="Boolean(activeBoard)"
+      :replay-source="rewriteForumReplay?.source ?? null"
       :title="forumThreadGenerationMode === 'rewrite' ? '重新生成整个主题' : '生成一个新帖子'"
       @cancel="phone.goBack()"
       @create-board="createAndSelectThreadBoard"
@@ -404,6 +405,15 @@ const rewriteForumVersion = computed(() => {
 });
 const forumThreadGenerationMode = computed<'create' | 'rewrite'>(() =>
   rewriteForumThread.value ? 'rewrite' : 'create',
+);
+const rewriteForumReplay = computed(() =>
+  rewriteForumThread.value?.versions.length
+    ? rewriteForumVersion.value
+      ? resolveHiddenGenerationReplay(rewriteForumVersion.value)
+      : undefined
+    : rewriteForumThread.value
+      ? resolveHiddenGenerationReplay(rewriteForumThread.value)
+      : undefined,
 );
 const editingBoard = computed(() => {
   const boardId = route.value.params?.boardId;

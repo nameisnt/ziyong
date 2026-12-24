@@ -11,6 +11,7 @@
     :capture-reset-key="captureResetKey"
     :error="error"
     :raw-output="rawOutput"
+    :replay-source="replaySource"
     requirement-placeholder="例如：语气更像压抑已久的回信，少解释，多留余味。"
     :running="running"
     :title="title"
@@ -73,6 +74,7 @@ import GenerationFormPage from '@/components/GenerationFormPage.vue';
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
 import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
 import type { LetterFormat } from '@/type/letter';
+import type { ReplayFloorSourceInput } from '@/util/generationReplay';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
@@ -83,6 +85,7 @@ defineProps<{
   error: string;
   formatOptions: Array<{ label: string; value: LetterFormat }>;
   rawOutput: string;
+  replaySource?: ReplayFloorSourceInput | null;
   running: boolean;
   showRecentEntries: boolean;
   showBookField: boolean;

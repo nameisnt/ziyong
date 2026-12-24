@@ -107,6 +107,7 @@
       :error="generationError"
       :format-options="formatOptions"
       :raw-output="generationRawOutput"
+      :replay-source="rewriteLetterReplay?.source ?? null"
       :running="generationRunning"
       :show-recent-entries="Boolean(activeBook)"
       :show-book-field="!activeBook"

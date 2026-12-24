@@ -12,6 +12,7 @@
     :default-preset-selection="defaultPresetSelection"
     :error="error"
     :raw-output="rawOutput"
+    :replay-source="replaySource"
     :requirement-placeholder="requirementPlaceholder"
     :running="running"
     :title="title"
@@ -27,6 +28,7 @@
 
 <script setup lang="ts">
 import GenerationFormPage from '@/components/GenerationFormPage.vue';
+import type { ReplayFloorSourceInput } from '@/util/generationReplay';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
@@ -38,11 +40,12 @@ withDefaults(
     defaultPresetSelection?: string;
     error: string;
     rawOutput: string;
+    replaySource?: ReplayFloorSourceInput | null;
     requirementPlaceholder?: string;
     running: boolean;
     title: string;
   }>(),
-  { defaultPresetSelection: undefined, requirementPlaceholder: '' },
+  { defaultPresetSelection: undefined, replaySource: null, requirementPlaceholder: '' },
 );
 
 defineEmits<{ cancel: []; generate: []; stop: [] }>();

@@ -83,6 +83,8 @@ function selectOption(id: string) {
 
 .pc-creation-modal {
   width: min(100%, 330px);
+  max-height: 90%;
+  overflow-y: auto;
   padding: 14px;
 }
 

@@ -71,3 +71,14 @@ function save() {
 
 usePhoneModalLifecycle({ dialogRef, isOpen: () => true, onClose: close });
 </script>
+
+<style scoped>
+.pc-forum-reply-edit-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(460px, 100%);
+  max-height: 90%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+</style>

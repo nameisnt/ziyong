@@ -99,6 +99,7 @@
       :generate-disabled="theaterGenerateDisabled"
       kicker="类型配置"
       :raw-output="generationRawOutput"
+      :replay-source="rewriteGenerationReplay?.source ?? null"
       requirement-placeholder="例如：更强调舞台调度、停顿和角色对视。"
       :running="generationRunning"
       @cancel="phone.goBack()"

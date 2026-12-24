@@ -121,6 +121,7 @@
       :capture-reset-key="summaryPromptPreview"
       :error="generationError"
       :raw-output="generationRawOutput"
+      :replay-source="rewriteSummaryReplaySource"
       :running="generationRunning"
       title="生成一条新的总结"
       @cancel="phone.goBack()"
@@ -394,6 +395,15 @@ const {
 const activeBook = computed(() => {
   const bookId = route.value.params?.bookId;
   return bookId ? summary.getBook(bookId) : null;
+});
+const rewriteSummaryReplaySource = computed(() => {
+  if (route.value.page !== 'generate') return null;
+  const bookId = route.value.params?.bookId || '';
+  const entryId = route.value.params?.entryId || '';
+  const entry = bookId && entryId ? summary.getEntry(bookId, entryId) : null;
+  if (!entry) return null;
+  const version = resolveContentVersion(entry.versions, entry.activeVersionId, route.value.params?.versionId);
+  return (version?.generationRecord ?? entry.generationRecord)?.replay?.source ?? null;
 });
 const previewBook = computed(() => {
   const bookId = generationState.preview?.bookId;

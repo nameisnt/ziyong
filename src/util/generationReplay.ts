@@ -1,7 +1,19 @@
 import { getRegisteredPhoneAppReferenceCatalog, type PhoneReferenceTreeNode } from '@/core/appRegistry';
-import type { GenerationReplaySnapshot } from '@/type/generation';
+import type { GenerationReplaySnapshot, SourceSelection } from '@/type/generation';
 import type { GenerationSourceMode } from '@/type/settings';
 import type { GenerationReferenceItem } from '@/util/references';
+
+export type DynamicReplaySourceMode = 'all' | 'latest' | 'recent';
+
+export type ReplayFloorSourceInput = Pick<SourceSelection, 'mode' | 'messageIds'> & {
+  ranges?: SourceSelection['ranges'];
+};
+
+export interface ReplayPinnedFloorHint {
+  originalMode: DynamicReplaySourceMode;
+  originalModeLabel: string;
+  pinnedRangeText: string;
+}
 
 export type ReplayGenerationDraft = {
   fromStartEnd: number;
@@ -106,4 +118,37 @@ export function resolveSavedGenerationReferences(
 
 export function resolveGenerationReplayReferences(replay: GenerationReplaySnapshot): GenerationReferenceItem[] {
   return resolveSavedGenerationReferences(replay.references);
+}
+
+export function resolveReplayPinnedFloorHint(
+  source: ReplayFloorSourceInput | null | undefined,
+): ReplayPinnedFloorHint | null {
+  if (!source) return null;
+  if (source.mode !== 'all' && source.mode !== 'latest' && source.mode !== 'recent') return null;
+  const pinnedRangeText = source.ranges?.length
+    ? source.ranges.map(range => (range.start === range.end ? String(range.start) : `${range.start}-${range.end}`)).join(', ')
+    : formatMessageIdsAsRanges(source.messageIds);
+  if (!pinnedRangeText) return null;
+  const originalModeLabel =
+    source.mode === 'all' ? '全部楼层' : source.mode === 'latest' ? '最新楼层' : '最近 N 楼';
+  return {
+    originalMode: source.mode,
+    originalModeLabel,
+    pinnedRangeText,
+  };
+}
+
+export function resolveDynamicFloorRangeText(
+  mode: DynamicReplaySourceMode,
+  visibleMessageIds: number[],
+  recentCount: number,
+): string {
+  const sortedIds = [...new Set(visibleMessageIds.filter(id => Number.isInteger(id) && id >= 0))].sort(
+    (left, right) => left - right,
+  );
+  if (!sortedIds.length) return '';
+  if (mode === 'all') return formatMessageIdsAsRanges(sortedIds);
+  if (mode === 'latest') return formatMessageIdsAsRanges([sortedIds[sortedIds.length - 1]!]);
+  const count = Math.min(200, Math.max(1, Math.round(Number.isFinite(recentCount) ? recentCount : 1)));
+  return formatMessageIdsAsRanges(sortedIds.slice(-count));
 }

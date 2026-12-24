@@ -852,8 +852,11 @@
   inset: var(--pc-modal-inset, 0);
   z-index: var(--pc-modal-z, 60);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   padding: 18px;
+  overflow: hidden;
   background: color-mix(in srgb, var(--pc-text) 30%, transparent 70%);
 }
 

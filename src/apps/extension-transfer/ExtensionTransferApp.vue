@@ -164,33 +164,35 @@
       </div>
     </section>
 
-    <section v-if="detailDraft" class="pc-modal-backdrop pc-extension-detail-backdrop" @click.self="detailDraft = null">
-      <article class="pc-modal-dialog pc-extension-detail" role="dialog" aria-modal="true" aria-label="扩展详情">
-        <header class="pc-compact-toolbar">
-          <strong>扩展详情</strong>
-          <button class="pc-icon-btn" type="button" title="关闭" aria-label="关闭" @click="detailDraft = null">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </header>
-        <label class="pc-field-group"
-          ><span class="pc-field-label">名称</span><input class="pc-field" :value="detailDraft.name" readonly
-        /></label>
-        <label class="pc-field-group"
-          ><span class="pc-field-label">备注名</span><input v-model="detailDraft.alias" class="pc-field"
-        /></label>
-        <label class="pc-field-group"
-          ><span class="pc-field-label">安装网页</span><input v-model="detailDraft.url" class="pc-field"
-        /></label>
-        <label class="pc-field-group"
-          ><span class="pc-field-label">功能介绍</span
-          ><textarea v-model="detailDraft.description" class="pc-area compact"></textarea>
-        </label>
-        <div class="pc-form-actions">
-          <button class="pc-soft-btn" type="button" @click="detailDraft = null">取消</button>
-          <button class="pc-primary-btn" type="button" @click="saveDetail">保存</button>
-        </div>
-      </article>
-    </section>
+    <Teleport v-if="detailDraft" to="#tavern-phone-root .pc-phone-shell">
+      <section class="pc-modal-backdrop pc-extension-detail-backdrop" @click.self="detailDraft = null">
+        <article class="pc-section-card pc-modal-dialog pc-extension-detail" role="dialog" aria-modal="true" aria-label="扩展详情">
+          <header class="pc-compact-toolbar">
+            <strong>扩展详情</strong>
+            <button class="pc-icon-btn" type="button" title="关闭" aria-label="关闭" @click="detailDraft = null">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </header>
+          <label class="pc-field-group"
+            ><span class="pc-field-label">名称</span><input class="pc-field" :value="detailDraft.name" readonly
+          /></label>
+          <label class="pc-field-group"
+            ><span class="pc-field-label">备注名</span><input v-model="detailDraft.alias" class="pc-field"
+          /></label>
+          <label class="pc-field-group"
+            ><span class="pc-field-label">安装网页</span><input v-model="detailDraft.url" class="pc-field"
+          /></label>
+          <label class="pc-field-group"
+            ><span class="pc-field-label">功能介绍</span
+            ><textarea v-model="detailDraft.description" class="pc-area compact"></textarea>
+          </label>
+          <div class="pc-form-actions">
+            <button class="pc-soft-btn" type="button" @click="detailDraft = null">取消</button>
+            <button class="pc-primary-btn" type="button" @click="saveDetail">保存</button>
+          </div>
+        </article>
+      </section>
+    </Teleport>
   </section>
 </template>
 
@@ -572,7 +574,7 @@ onActivated(refreshInstalled);
 }
 
 .pc-extension-detail-backdrop {
-  z-index: 30;
+  --pc-modal-z: 60;
 }
 
 .pc-extension-detail {

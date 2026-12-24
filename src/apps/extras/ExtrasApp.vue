@@ -111,6 +111,7 @@
       :capture="captureChapterPrompt"
       :capture-reset-key="chapterPromptPreview"
       :generation-state="chapterGenerationViewState"
+      :replay-source="rewriteChapterReplaySource"
       :selected-type-value="selectedChapterTypeValue"
       :show-custom-type-field="showChapterCustomTypeField"
       :summary-rule-options="summaryRuleOptions"
@@ -1016,6 +1017,17 @@ function getViewedChapterGenerationRecord() {
   if (chapter.versions.length) return viewedChapterVersion.value?.generationRecord || null;
   return chapter.generationRecords.at(-1) || null;
 }
+
+const rewriteChapterReplaySource = computed(() => {
+  if (route.value.page !== 'chapter-generate' || chapterGenerationDraft.mode !== '重写当前章节') return null;
+  const record = getViewedChapterGenerationRecord();
+  if (!record) return null;
+  if (record.replay?.source) return record.replay.source;
+  return {
+    mode: record.sourceMode,
+    messageIds: record.sourceMessageIds,
+  };
+});
 
 function resolveStoredChapterGenerationIntent(
   generationRecord = getViewedChapterGenerationRecord(),

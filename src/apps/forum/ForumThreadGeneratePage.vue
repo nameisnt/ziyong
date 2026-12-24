@@ -11,6 +11,7 @@
     :capture-reset-key="captureResetKey"
     :error="generationState.error"
     :raw-output="generationState.rawOutput"
+    :replay-source="replaySource"
     requirement-placeholder="例如：主楼更像资深版友发的长帖，回复风格分化明显。"
     :running="generationState.running"
     :title="title"
@@ -93,6 +94,7 @@
 import GenerationFormPage from '@/components/GenerationFormPage.vue';
 import SearchableCombobox from '@/components/SearchableCombobox.vue';
 import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
+import type { ReplayFloorSourceInput } from '@/util/generationReplay';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
@@ -126,6 +128,7 @@ const props = defineProps<{
   customBoardTypeId: string;
   generationState: { error: string; rawOutput: string; running: boolean };
   insideBoard: boolean;
+  replaySource?: ReplayFloorSourceInput | null;
   title: string;
 }>();
 

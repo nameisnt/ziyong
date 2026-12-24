@@ -11,6 +11,7 @@
       :raw-output="rawOutput"
       :recent-count="recentCount"
       :references="references"
+      :replay-source="replaySource"
       :requirement-placeholder="requirementPlaceholder"
       :running="running"
       :single-message-id="singleMessageId"
@@ -36,6 +37,7 @@
 
 <script setup lang="ts">
 import GenerationPanel from '@/components/GenerationPanel.vue';
+import type { ReplayFloorSourceInput } from '@/util/generationReplay';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
@@ -49,6 +51,7 @@ withDefaults(
     generateDisabled?: boolean;
     kicker?: string;
     rawOutput: string;
+    replaySource?: ReplayFloorSourceInput | null;
     requirementPlaceholder?: string;
     running: boolean;
     title?: string;
@@ -57,6 +60,7 @@ withDefaults(
     kicker: '',
     defaultPresetSelection: '',
     generateDisabled: false,
+    replaySource: null,
     requirementPlaceholder: '',
     title: '',
   },

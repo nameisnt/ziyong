@@ -103,6 +103,7 @@
       :default-preset-selection="BUILTIN_DIARY_PRESET_SELECTION"
       :error="diaryGenerationError"
       :raw-output="diaryGenerationRawOutput"
+      :replay-source="rewriteDiaryReplaySource"
       requirement-placeholder="例如：更克制、更私密一点，少写结论，多写当下情绪。"
       :running="diaryGenerationRunning"
       :title="isRewriteEntry ? '重新生成日记' : '生成一篇新的日记'"
@@ -494,6 +495,15 @@ const viewedEntry = computed(() => {
 const isRewriteEntry = computed(
   () => route.value.page === 'generate' && Boolean(route.value.params?.bookId && route.value.params?.entryId),
 );
+const rewriteDiaryReplaySource = computed(() => {
+  if (!isRewriteEntry.value) return null;
+  const bookId = route.value.params?.bookId || '';
+  const entryId = route.value.params?.entryId || '';
+  const entry = bookId && entryId ? diary.getEntry(bookId, entryId) : null;
+  if (!entry) return null;
+  const version = resolveContentVersion(entry.versions, entry.activeVersionId, route.value.params?.versionId);
+  return (version?.generationRecord ?? entry.generationRecord)?.replay?.source ?? null;
+});
 const activeFailedDraft = computed(() => {
   const draftId = route.value.params?.draftId;
   return draftId ? diary.getFailedDraft(draftId) : null;

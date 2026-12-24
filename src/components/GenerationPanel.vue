@@ -144,6 +144,34 @@
       </div>
     </details>
 
+    <div v-if="pinnedFloorHint" class="pc-replay-floor-bar">
+      <span class="pc-replay-floor-copy">
+        <template v-if="isLockedToOriginalFloors">
+          {{ t`已锁回原稿楼层：${pinnedFloorHint.pinnedRangeText} 楼` }}
+        </template>
+        <template v-else-if="currentDynamicRangeText && currentDynamicRangeText !== pinnedFloorHint.pinnedRangeText">
+          {{
+            t`原稿楼层：${pinnedFloorHint.pinnedRangeText} 楼（当前${pinnedFloorHint.originalModeLabel}为 ${currentDynamicRangeText} 楼）`
+          }}
+        </template>
+        <template v-else>
+          {{ t`原稿楼层：${pinnedFloorHint.pinnedRangeText} 楼` }}
+        </template>
+      </span>
+      <button
+        class="pc-soft-btn compact pc-replay-floor-btn"
+        type="button"
+        :disabled="controlsDisabled"
+        @click="toggleReplayOriginalFloors"
+      >
+        {{
+          isLockedToOriginalFloors
+            ? t`改用当前${pinnedFloorHint.originalModeLabel}`
+            : t`锁回原楼层 ${pinnedFloorHint.pinnedRangeText}`
+        }}
+      </button>
+    </div>
+
     <ReferencePicker
       :model-value="references"
       :disabled="controlsDisabled"
@@ -203,9 +231,14 @@ import { useSettingsStore } from '@/store/settings';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import { buildReferenceFloorLabel } from '@/util/generationSource';
 import { syncTextareaAutoHeight } from '@/util/autogrowTextarea';
+import {
+  resolveDynamicFloorRangeText,
+  resolveReplayPinnedFloorHint,
+  type ReplayFloorSourceInput,
+} from '@/util/generationReplay';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
-import { getLastMessageIdSafe, onTavernEvent } from '@/util/runtime';
+import { getChatMessagesSafe, getLastMessageIdSafe, onTavernEvent } from '@/util/runtime';
 import {
   formatTextProviderSelection,
   getCurrentTextProviderSelection,
@@ -232,6 +265,7 @@ const props = withDefaults(
     rawOutputLabel?: string;
     recentCount: number;
     references: GenerationReferenceItem[];
+    replaySource?: ReplayFloorSourceInput | null;
     requirementLabel?: string;
     requirementPlaceholder?: string;
     running: boolean;
@@ -257,6 +291,7 @@ const props = withDefaults(
     liveOutputLabel: '实时输出',
     rawOutput: '',
     rawOutputLabel: '原始输出',
+    replaySource: null,
     requirementLabel: '追加要求',
     requirementPlaceholder: '例如：重点概括角色关系变化，并保留后续悬念。',
     runningLabel: '生成中',
@@ -301,6 +336,39 @@ const sourceModeLabel = computed(() => {
   return '最新楼层';
 });
 const lastMessageId = ref(getLastMessageIdSafe());
+const pinnedFloorHint = computed(() => resolveReplayPinnedFloorHint(props.replaySource));
+const isLockedToOriginalFloors = computed(() =>
+  Boolean(
+    pinnedFloorHint.value &&
+      props.sourceMode === 'range' &&
+      props.rangeText.trim() === pinnedFloorHint.value.pinnedRangeText,
+  ),
+);
+const currentDynamicRangeText = computed(() => {
+  void lastMessageId.value;
+  const hint = pinnedFloorHint.value;
+  if (!hint) return '';
+  try {
+    const visibleMessageIds = getChatMessagesSafe('0-{{lastMessageId}}')
+      .filter(message => !message.is_hidden)
+      .map(message => message.message_id);
+    return resolveDynamicFloorRangeText(hint.originalMode, visibleMessageIds, props.recentCount);
+  } catch {
+    // 宿主聊天上下文尚未就绪或无楼层时跳过当前楼层预览，保留原稿楼层提示与一键锁回按钮。
+    return '';
+  }
+});
+
+function toggleReplayOriginalFloors() {
+  const hint = pinnedFloorHint.value;
+  if (!hint) return;
+  if (isLockedToOriginalFloors.value) {
+    emit('update:sourceMode', hint.originalMode);
+    return;
+  }
+  emit('update:rangeText', hint.pinnedRangeText);
+  emit('update:sourceMode', 'range');
+}
 const requirementEl = ref<HTMLTextAreaElement | null>(null);
 function refreshLastMessageId() {
   lastMessageId.value = getLastMessageIdSafe();
@@ -632,6 +700,30 @@ function quickPhraseLabel(text: string) {
   gap: 14px;
   min-width: 0;
   padding: 4px 0 14px;
+}
+
+.pc-replay-floor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pc-border);
+}
+
+.pc-replay-floor-copy {
+  min-width: 0;
+  flex: 1 1 180px;
+  color: var(--pc-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pc-replay-floor-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .pc-number-field + .pc-number-field {

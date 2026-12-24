@@ -458,6 +458,8 @@ function goRawFromNotice() {
 
 .pc-preview-dialog {
   width: min(100%, 320px);
+  max-height: 90%;
+  overflow-y: auto;
 }
 
 .pc-preview-dialog h3 {

@@ -12,6 +12,7 @@
         :raw-output="generationState.rawOutput"
         :recent-count="chapterDraft.recentCount"
         :references="references"
+        :replay-source="replaySource"
         requirement-placeholder="例如：加强情绪推进，少写说明，多写现场。"
         :running="generationState.running"
         :single-message-id="chapterDraft.singleMessageId"
@@ -127,6 +128,7 @@ import SearchableCombobox from '@/components/SearchableCombobox.vue';
 import TheaterTypeGroupField from '@/components/prompts/TheaterTypeGroupField.vue';
 import type { ExtraChapterGenerationIntent, ExtraChapterGenerationMode } from '@/core/extrasGeneration';
 import { syncTextareaAutoHeight, vAutogrow } from '@/util/autogrowTextarea';
+import type { ReplayFloorSourceInput } from '@/util/generationReplay';
 import type { SummaryGenerationSourceMode } from '@/util/generationSource';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { CapturedTavernPromptPreview } from '@/util/runtime';
@@ -156,6 +158,7 @@ defineProps<{
   capture: () => Promise<CapturedTavernPromptPreview>;
   captureResetKey: unknown;
   generationState: { error: string; rawOutput: string; running: boolean };
+  replaySource?: ReplayFloorSourceInput | null;
   selectedTypeValue: string;
   showCustomTypeField: boolean;
   summaryRuleOptions: Array<{ label: string; value: string }>;

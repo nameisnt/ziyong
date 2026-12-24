@@ -1,13 +1,14 @@
 <template>
-  <div v-if="open" class="pc-modal-backdrop pc-version-manager-mask" @click.self="emit('close')">
-    <section
-      ref="dialogRef"
-      class="pc-modal-dialog pc-version-manager-card"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="t`管理版本与思维链`"
-      tabindex="-1"
-    >
+  <Teleport v-if="open" to="#tavern-phone-root .pc-phone-shell">
+    <div class="pc-modal-backdrop pc-version-manager-mask" @click.self="emit('close')">
+      <section
+        ref="dialogRef"
+        class="pc-modal-dialog pc-version-manager-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t`管理版本与思维链`"
+        tabindex="-1"
+      >
       <header class="pc-version-manager-head">
         <div class="pc-version-manager-title">
           <strong>{{ t`管理版本与思维链` }}</strong>
@@ -126,8 +127,9 @@
           </button>
         </div>
       </footer>
-    </section>
-  </div>
+      </section>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -314,7 +316,10 @@ async function confirmDeleteVersions() {
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   gap: 10px;
   width: min(100%, 420px);
-  max-height: min(82%, 620px);
+  max-height: min(86%, 620px);
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--pc-card-radius);
   padding: 14px;
 }
 
