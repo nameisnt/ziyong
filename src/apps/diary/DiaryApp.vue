@@ -171,9 +171,10 @@
       :capture-reset-key="reactionPromptPreview"
       :error="reactionGenerationError"
       :raw-output="reactionGenerationRawOutput"
+      :replay-source="rewriteReactionReplaySource"
       requirement-placeholder="例如：更像读完以后压在心里的私密独白。"
       :running="reactionGenerationRunning"
-      title="生成阅读反应"
+      :title="isRewriteReaction ? '重写阅读反应' : '生成阅读反应'"
       @cancel="phone.goBack()"
       @generate="runReadReactionGeneration"
       @stop="stopGeneration"
@@ -186,6 +187,18 @@
           :disabled="reactionGenerationRunning"
           placeholder="阅读者名字"
         />
+        <div v-if="isRewriteReaction" class="pc-field-group">
+          <label class="pc-field-label">
+            {{ reactionDraft.sourceTitle ? `被阅读的日记正文（${reactionDraft.sourceTitle}）` : '被阅读的日记正文' }}
+          </label>
+          <textarea
+            v-model="reactionDraft.sourceContent"
+            class="pc-area"
+            rows="4"
+            :disabled="reactionGenerationRunning"
+            placeholder="未找到原日记记录，可手动粘贴被阅读的日记正文"
+          ></textarea>
+        </div>
       </template>
     </ContentGenerateForm>
 
@@ -194,6 +207,9 @@
       v-model:content="generationState.preview.content"
       v-model:raw="generationState.preview.raw"
       :action="generationState.preview.action"
+      :is-reaction="
+        generationState.preview.action === 'read-reaction' || generationState.preview.rewriteKind === 'read-reaction'
+      "
       :occurred-at="generationState.preview.occurredAt || ''"
       :perspective-name="generationState.preview.perspective.name"
       :reparse-handler="reparsePreviewRaw"
@@ -350,6 +366,10 @@ const reactionDraft = reactive({
   recentCount: 20,
   readerName: '',
   singleMessageId: 0,
+  sourceBookId: '',
+  sourceContent: '',
+  sourceEntryId: '',
+  sourceTitle: '',
   userRequirement: '',
 });
 const generationState = reactive({
@@ -363,6 +383,7 @@ const generationState = reactive({
     occurredAt: string;
     perspective: CharacterRef;
     raw: string;
+    rewriteKind?: 'normal' | 'read-reaction';
     sourceBookId: string;
     sourceEntryId: string;
     sourceFloorEnd?: number;
@@ -417,6 +438,7 @@ const {
       return {
         ...(preview.bookId ? { bookId: preview.bookId } : {}),
         ...(preview.targetEntryId ? { entryId: preview.targetEntryId } : {}),
+        ...(preview.rewriteKind === 'read-reaction' ? { mode: 'rewrite' } : {}),
         ...(preview.targetVersionId ? { versionId: preview.targetVersionId } : {}),
       };
     }
@@ -435,7 +457,10 @@ const {
         }
       : null;
   },
-  title: () => (generationState.preview?.action === 'read-reaction' ? '阅读反应预览' : '日记预览'),
+  title: () =>
+    generationState.preview?.action === 'read-reaction' || generationState.preview?.rewriteKind === 'read-reaction'
+      ? '阅读反应预览'
+      : '日记预览',
 });
 
 const batchDraft = reactive({
@@ -495,8 +520,23 @@ const viewedEntry = computed(() => {
 const isRewriteEntry = computed(
   () => route.value.page === 'generate' && Boolean(route.value.params?.bookId && route.value.params?.entryId),
 );
+const isRewriteReaction = computed(
+  () =>
+    route.value.page === 'reaction-generate' &&
+    route.value.params?.mode === 'rewrite' &&
+    Boolean(route.value.params?.bookId && route.value.params?.entryId),
+);
 const rewriteDiaryReplaySource = computed(() => {
   if (!isRewriteEntry.value) return null;
+  const bookId = route.value.params?.bookId || '';
+  const entryId = route.value.params?.entryId || '';
+  const entry = bookId && entryId ? diary.getEntry(bookId, entryId) : null;
+  if (!entry) return null;
+  const version = resolveContentVersion(entry.versions, entry.activeVersionId, route.value.params?.versionId);
+  return (version?.generationRecord ?? entry.generationRecord)?.replay?.source ?? null;
+});
+const rewriteReactionReplaySource = computed(() => {
+  if (!isRewriteReaction.value) return null;
   const bookId = route.value.params?.bookId || '';
   const entryId = route.value.params?.entryId || '';
   const entry = bookId && entryId ? diary.getEntry(bookId, entryId) : null;
@@ -612,40 +652,49 @@ const generationPromptPreview = computed(() => {
     return error instanceof Error ? error.message : '无法生成提示词预览';
   }
 });
+function buildReactionRequestConfig(readerName: string) {
+  const isRewrite = isRewriteReaction.value;
+  const targetPerspective: CharacterRef = { name: readerName };
+  const targetBook = isRewrite ? activeBook.value : diary.findBookByPerspective(targetPerspective);
+  return {
+    appPrompt: prompts.appPrompts.diary,
+    bookId: isRewrite ? activeBook.value?.id || '' : targetBook?.id || '',
+    bookTitle: targetBook?.title || `${readerName}的日记`,
+    entryId: isRewrite ? activeEntry.value?.id || '' : '',
+    occurredAt: reactionDraft.occurredAt,
+    outputFormat: buildDiaryOutputFormat('diary.reaction'),
+    perspective: targetPerspective,
+    sourceBookId: isRewrite ? reactionDraft.sourceBookId : activeBook.value?.id || '',
+    sourceContent: isRewrite
+      ? reactionDraft.sourceContent
+      : reactionDraft.sourceContent || viewedEntry.value?.content || activeEntry.value?.content || '',
+    sourceEntryId: isRewrite ? reactionDraft.sourceEntryId : activeEntry.value?.id || '',
+    sourceTitle: isRewrite ? reactionDraft.sourceTitle : activeEntry.value?.title || '',
+    specialPrompt: specialPrompts.value.diaryReaction,
+    userRequirement: reactionDraft.userRequirement,
+    versionId: isRewrite ? route.value.params?.versionId || '' : '',
+  };
+}
 const reactionPromptPreview = computed(() => {
   if (!activeEntry.value) return '未选择日记';
   const readerName = reactionPerspective.value?.name || '阅读者';
   try {
-    return buildGenerationPreview(
-      diaryReadReactionAdapter,
-      {
-        appPrompt: prompts.appPrompts.diary,
-        bookId: '',
-        bookTitle: `${readerName}的日记`,
-        occurredAt: '',
-        outputFormat: buildDiaryOutputFormat('diary.reaction'),
-        perspective: { name: readerName },
-        sourceContent: activeEntry.value.content,
-        specialPrompt: specialPrompts.value.diaryReaction,
-        userRequirement: reactionDraft.userRequirement,
+    return buildGenerationPreview(diaryReadReactionAdapter, buildReactionRequestConfig(readerName), {
+      generationDefaults: {
+        resultMode: settings.value.generation.resultMode,
+        stream: settings.value.generation.stream,
+        tavernPresetName: settings.value.generation.tavernPresetName,
       },
-      {
-        generationDefaults: {
-          resultMode: settings.value.generation.resultMode,
-          stream: settings.value.generation.stream,
-          tavernPresetName: settings.value.generation.tavernPresetName,
-        },
-        references: formattedReferences.value,
-        source: {
-          fromStartEnd: reactionDraft.fromStartEnd,
-          mode: settings.value.generation.sourceMode,
-          rangeText: reactionDraft.rangeText,
-          recentCount: reactionDraft.recentCount,
-          singleMessageId: reactionDraft.singleMessageId,
-        },
-        textProvider: settings.value.textProvider,
+      references: formattedReferences.value,
+      source: {
+        fromStartEnd: reactionDraft.fromStartEnd,
+        mode: settings.value.generation.sourceMode,
+        rangeText: reactionDraft.rangeText,
+        recentCount: reactionDraft.recentCount,
+        singleMessageId: reactionDraft.singleMessageId,
       },
-    ).text;
+      textProvider: settings.value.textProvider,
+    }).text;
   } catch (error) {
     return error instanceof Error ? error.message : '无法生成提示词预览';
   }
@@ -686,36 +735,22 @@ function captureDiaryPrompt() {
 function captureReactionPrompt() {
   if (!activeEntry.value) return Promise.reject(new Error('未选择日记'));
   const readerName = reactionPerspective.value?.name || '阅读者';
-  return captureGenerationPrompt(
-    diaryReadReactionAdapter,
-    {
-      appPrompt: prompts.appPrompts.diary,
-      bookId: '',
-      bookTitle: `${readerName}的日记`,
-      occurredAt: '',
-      outputFormat: buildDiaryOutputFormat('diary.reaction'),
-      perspective: { name: readerName },
-      sourceContent: activeEntry.value.content,
-      specialPrompt: specialPrompts.value.diaryReaction,
-      userRequirement: reactionDraft.userRequirement,
+  return captureGenerationPrompt(diaryReadReactionAdapter, buildReactionRequestConfig(readerName), {
+    generationDefaults: {
+      resultMode: settings.value.generation.resultMode,
+      stream: settings.value.generation.stream,
+      tavernPresetName: settings.value.generation.tavernPresetName,
     },
-    {
-      generationDefaults: {
-        resultMode: settings.value.generation.resultMode,
-        stream: settings.value.generation.stream,
-        tavernPresetName: settings.value.generation.tavernPresetName,
-      },
-      references: formattedReferences.value,
-      source: {
-        fromStartEnd: reactionDraft.fromStartEnd,
-        mode: settings.value.generation.sourceMode,
-        rangeText: reactionDraft.rangeText,
-        recentCount: reactionDraft.recentCount,
-        singleMessageId: reactionDraft.singleMessageId,
-      },
-      textProvider: settings.value.textProvider,
+    references: formattedReferences.value,
+    source: {
+      fromStartEnd: reactionDraft.fromStartEnd,
+      mode: settings.value.generation.sourceMode,
+      rangeText: reactionDraft.rangeText,
+      recentCount: reactionDraft.recentCount,
+      singleMessageId: reactionDraft.singleMessageId,
     },
-  );
+    textProvider: settings.value.textProvider,
+  });
 }
 const filteredEntries = computed(() => {
   const entries = [...(activeBook.value?.entries || [])];
@@ -825,13 +860,55 @@ watch(
     }
 
     if (current.page === 'reaction-generate' && previous?.page !== 'preview') {
+      const isRewrite = current.params?.mode === 'rewrite';
+      const entry = activeEntry.value;
       selectedReferences.value = [];
-      reactionDraft.occurredAt = activeEntry.value?.occurredAt || '';
+      reactionDraft.occurredAt = entry?.occurredAt || '';
       reactionDraft.rangeText = '';
       reactionDraft.readerName = '';
       reactionDraft.singleMessageId = 0;
+      reactionDraft.sourceBookId = '';
+      reactionDraft.sourceContent = '';
+      reactionDraft.sourceEntryId = '';
+      reactionDraft.sourceTitle = '';
       reactionDraft.userRequirement = '';
       generationState.preview = null;
+
+      if (isRewrite && entry) {
+        const rewriteVersion = resolveContentVersion(entry.versions, entry.activeVersionId, current.params?.versionId);
+        const rewriteRecord = rewriteVersion?.generationRecord ?? entry.generationRecord;
+        reactionDraft.readerName =
+          entry.readers?.[0]?.name || activeBook.value?.perspective.name || entry.perspective.name || '';
+        if (rewriteRecord?.replay) {
+          const replay = rewriteRecord.replay;
+          settings.value.generation.sourceMode = restoreGenerationReplayDraft(replay, reactionDraft);
+          selectedReferences.value = resolveGenerationReplayReferences(replay);
+          const replayConfig = replay.config;
+          const savedSourceBookId = typeof replayConfig.sourceBookId === 'string' ? replayConfig.sourceBookId : '';
+          const savedSourceEntryId = typeof replayConfig.sourceEntryId === 'string' ? replayConfig.sourceEntryId : '';
+          const linkedSourceEntry =
+            savedSourceBookId && savedSourceEntryId ? diary.getEntry(savedSourceBookId, savedSourceEntryId) : null;
+          const savedSourceContent = typeof replayConfig.sourceContent === 'string' ? replayConfig.sourceContent : '';
+          const savedSourceTitle = typeof replayConfig.sourceTitle === 'string' ? replayConfig.sourceTitle : '';
+          reactionDraft.sourceBookId = savedSourceBookId;
+          reactionDraft.sourceEntryId = savedSourceEntryId;
+          reactionDraft.sourceContent = savedSourceContent || linkedSourceEntry?.content || '';
+          reactionDraft.sourceTitle = savedSourceTitle || linkedSourceEntry?.title || '';
+          if (
+            !reactionDraft.readerName &&
+            replayConfig.perspective &&
+            typeof replayConfig.perspective === 'object' &&
+            typeof (replayConfig.perspective as CharacterRef).name === 'string'
+          ) {
+            reactionDraft.readerName = resolveDiaryIdentityName((replayConfig.perspective as CharacterRef).name);
+          }
+        }
+      } else if (entry) {
+        reactionDraft.sourceBookId = activeBook.value?.id || '';
+        reactionDraft.sourceEntryId = entry.id;
+        reactionDraft.sourceTitle = entry.title;
+        reactionDraft.sourceContent = viewedEntry.value?.content || entry.content;
+      }
     }
 
     if (current.page === 'failed-draft') {
@@ -1004,6 +1081,15 @@ function openRewriteEntry() {
   const book = activeBook.value;
   const entry = activeEntry.value;
   const version = viewedEntryVersion.value;
+  if (entry.kind === 'read-reaction') {
+    phone.pushPage('reaction-generate', '重写阅读反应', {
+      bookId: book.id,
+      entryId: entry.id,
+      mode: 'rewrite',
+      ...(version ? { versionId: version.id } : {}),
+    });
+    return;
+  }
   // 生成页的空白重置在路由 watch 里；这里只负责带上目标，重写条件由 watch 从上次生成记录回填。
   phone.pushPage('generate', '重新生成日记', {
     bookId: book.id,
@@ -1037,6 +1123,15 @@ function returnToGenerate() {
     return;
   }
   if (preview?.action === 'rewrite' && preview.targetEntryId) {
+    if (preview.rewriteKind === 'read-reaction') {
+      phone.replacePage('reaction-generate', '重写阅读反应', {
+        bookId: preview.bookId,
+        entryId: preview.targetEntryId,
+        mode: 'rewrite',
+        ...(preview.targetVersionId ? { versionId: preview.targetVersionId } : {}),
+      });
+      return;
+    }
     phone.replacePage('generate', '重新生成日记', {
       bookId: preview.bookId,
       entryId: preview.targetEntryId,
@@ -1114,18 +1209,20 @@ async function runGeneration() {
       failedDraftRawOutput.value = rawOutput;
     },
     onSaved: ({ result, task }) => {
+      const entryParams = {
+        bookId: result.saved.bookId,
+        entryId: result.saved.entry.id,
+        ...(result.saved.versionId ? { versionId: result.saved.versionId } : {}),
+      };
       diaryGenerationSession.complete(task.id, {
         currentLabel: `已保存日记：${result.saved.entry.title}`,
         resultPage: 'entry',
-        resultParams: { bookId: result.saved.bookId, entryId: result.saved.entry.id },
+        resultParams: entryParams,
         resultState: 'saved',
         resultTitle: result.saved.entry.title,
       });
-      toastr.success('已生成并保存日记');
-      void phone.presentGeneratedPage('diary', 'entry', result.saved.entry.title, {
-        bookId: result.saved.bookId,
-        entryId: result.saved.entry.id,
-      });
+      toastr.success(result.saved.versionId ? '已重写并保存日记' : '已生成并保存日记');
+      void phone.presentGeneratedPage('diary', 'entry', result.saved.entry.title, entryParams);
     },
     planPreview: ({ result, target }) => {
       const previewParams: Record<string, string> = target.bookId ? { bookId: target.bookId } : {};
@@ -1250,14 +1347,21 @@ function hydrateBatchDraft(config: ManualBatchTaskConfig) {
 }
 
 async function runReadReactionGeneration() {
-  const sourceBook = activeBook.value;
-  const sourceEntry = activeEntry.value;
-  if (!sourceBook || !sourceEntry) return;
+  const currentBook = activeBook.value;
+  const currentEntry = activeEntry.value;
+  if (!currentBook || !currentEntry) return;
+  const isRewrite = isRewriteReaction.value;
+  const targetVersionId = isRewrite ? route.value.params?.versionId || '' : '';
   let task: GenerationTask | null = null;
   try {
     task = reactionGenerationSession.create({
-      sourceParams: { bookId: sourceBook.id, entryId: sourceEntry.id },
-      title: '生成阅读反应 · 单次生成',
+      sourceParams: {
+        bookId: currentBook.id,
+        entryId: currentEntry.id,
+        ...(isRewrite ? { mode: 'rewrite' } : {}),
+        ...(targetVersionId ? { versionId: targetVersionId } : {}),
+      },
+      title: isRewrite ? '重写阅读反应 · 单次生成' : '生成阅读反应 · 单次生成',
     });
   } catch (error) {
     reportFailure('建立阅读反应任务', error);
@@ -1270,7 +1374,18 @@ async function runReadReactionGeneration() {
   }
 
   const readerName = targetPerspective.name;
-  const targetBook = diary.findBookByPerspective(targetPerspective);
+  const targetBook = isRewrite ? currentBook : diary.findBookByPerspective(targetPerspective);
+  const targetBookId = isRewrite ? currentBook.id : targetBook?.id || '';
+  const targetBookTitle = targetBook?.title || `${readerName}的日记`;
+  const targetEntryId = isRewrite ? currentEntry.id : '';
+  const sourceBookId = isRewrite ? reactionDraft.sourceBookId : currentBook.id;
+  const sourceEntryId = isRewrite ? reactionDraft.sourceEntryId : currentEntry.id;
+  const sourceTitle = isRewrite ? reactionDraft.sourceTitle : currentEntry.title;
+  const sourceContent = isRewrite
+    ? reactionDraft.sourceContent
+    : reactionDraft.sourceContent || viewedEntry.value?.content || currentEntry.content;
+  const occurredAt = reactionDraft.occurredAt;
+  const userRequirement = reactionDraft.userRequirement;
 
   beginDiaryPreviewDraft();
   generationState.preview = null;
@@ -1280,14 +1395,19 @@ async function runReadReactionGeneration() {
       diaryReadReactionAdapter,
       {
         appPrompt: prompts.appPrompts.diary,
-        bookId: targetBook?.id || '',
-        bookTitle: targetBook?.title || `${readerName}的日记`,
-        occurredAt: reactionDraft.occurredAt,
+        bookId: targetBookId,
+        bookTitle: targetBookTitle,
+        entryId: targetEntryId,
+        occurredAt,
         outputFormat: buildDiaryOutputFormat('diary.reaction'),
         perspective: targetPerspective,
-        sourceContent: sourceEntry.content,
+        sourceBookId,
+        sourceContent,
+        sourceEntryId,
+        sourceTitle,
         specialPrompt: specialPrompts.value.diaryReaction,
-        userRequirement: reactionDraft.userRequirement,
+        userRequirement,
+        versionId: targetVersionId,
       },
       {
         createFailedDraft: input => diary.createFailedDraft(input),
@@ -1297,6 +1417,10 @@ async function runReadReactionGeneration() {
           tavernPresetName: settings.value.generation.tavernPresetName,
         },
         references: formattedReferences.value,
+        referenceItems: selectedReferences.value.map(reference => ({
+          ...reference,
+          sourcePath: [...reference.sourcePath],
+        })),
         lifecycle: reactionGenerationSession.lifecycle(task.id),
         source: {
           fromStartEnd: reactionDraft.fromStartEnd,
@@ -1324,51 +1448,59 @@ async function runReadReactionGeneration() {
     }
 
     if (result.status === 'saved') {
+      const entryParams = {
+        bookId: result.saved.bookId,
+        entryId: result.saved.entry.id,
+        ...(result.saved.versionId ? { versionId: result.saved.versionId } : {}),
+      };
       reactionGenerationSession.complete(task.id, {
         currentLabel: `已保存阅读反应：${result.saved.entry.title}`,
         resultPage: 'entry',
-        resultParams: { bookId: result.saved.bookId, entryId: result.saved.entry.id },
+        resultParams: entryParams,
         resultState: 'saved',
         resultTitle: result.saved.entry.title,
       });
-      toastr.success('已生成并保存阅读反应');
-      void phone.presentGeneratedPage('diary', 'entry', result.saved.entry.title, {
-        bookId: result.saved.bookId,
-        entryId: result.saved.entry.id,
-      });
+      toastr.success(isRewrite ? '已重写并保存阅读反应' : '已生成并保存阅读反应');
+      void phone.presentGeneratedPage('diary', 'entry', result.saved.entry.title, entryParams);
       return;
     }
 
+    const previewRouteParams: Record<string, string> = isRewrite
+      ? {
+          bookId: targetBookId,
+          entryId: targetEntryId,
+          mode: 'rewrite',
+          ...(targetVersionId ? { versionId: targetVersionId } : {}),
+        }
+      : { bookId: currentBook.id, entryId: currentEntry.id };
     generationState.preview = {
-      action: 'read-reaction',
-      bookId: targetBook?.id || '',
-      bookTitle: targetBook?.title || `${readerName}的日记`,
+      action: isRewrite ? 'rewrite' : 'read-reaction',
+      bookId: targetBookId,
+      bookTitle: targetBookTitle,
       content: result.data.content,
       draftId: null,
       generationRecord: result.generationRecord,
-      occurredAt: result.data.occurredAt || reactionDraft.occurredAt,
+      occurredAt: result.data.occurredAt || occurredAt,
       perspective: targetPerspective,
       raw: result.rawOutput,
-      sourceBookId: sourceBook.id,
-      sourceEntryId: sourceEntry.id,
+      ...(isRewrite ? { rewriteKind: 'read-reaction' as const } : {}),
+      sourceBookId,
+      sourceEntryId,
       sourceFloorEnd: getSourceLastFloor(result.source),
-      targetEntryId: '',
-      targetVersionId: '',
+      targetEntryId,
+      targetVersionId,
       title: result.data.title,
       warnings: result.warnings,
     };
-    persistDiaryPreviewDraft({ bookId: sourceBook.id, entryId: sourceEntry.id });
+    persistDiaryPreviewDraft(previewRouteParams);
     reactionGenerationSession.complete(task.id, {
-      currentLabel: '阅读反应已生成，等待确认',
+      currentLabel: isRewrite ? '阅读反应已重写，等待确认' : '阅读反应已生成，等待确认',
       resultPage: 'preview',
-      resultParams: { bookId: sourceBook.id, entryId: sourceEntry.id },
+      resultParams: previewRouteParams,
       resultState: 'preview',
       resultTitle: '阅读反应预览',
     });
-    void phone.presentGeneratedPage('diary', 'preview', '阅读反应预览', {
-      bookId: sourceBook.id,
-      entryId: sourceEntry.id,
-    });
+    void phone.presentGeneratedPage('diary', 'preview', '阅读反应预览', previewRouteParams);
   } catch (error) {
     reactionGenerationSession.fail(task.id, error);
   }
@@ -1575,22 +1707,25 @@ function reparseFailedDraft() {
   }
 
   const storedPerspective = diary.getBook(bookId)?.perspective;
-  const target = isReaction ? { entryId: '', versionId: '' } : readFailedDraftTarget(draft.context);
+  const target = readFailedDraftTarget(draft.context);
   const rewriteEntry = target.entryId && bookId ? diary.getEntry(bookId, target.entryId) : null;
   const isRewrite = Boolean(rewriteEntry);
   const sourceBookId = typeof draft.context.sourceBookId === 'string' ? draft.context.sourceBookId : bookId;
   const sourceEntryId = typeof draft.context.sourceEntryId === 'string' ? draft.context.sourceEntryId : '';
-  const previewRouteParams: Record<string, string> = { bookId: sourceBookId };
-  if (sourceEntryId) previewRouteParams.entryId = sourceEntryId;
-  const navigateParams: Record<string, string> = { bookId: sourceBookId };
-  if (isRewrite && rewriteEntry) {
-    navigateParams.entryId = rewriteEntry.id;
-    if (target.versionId) navigateParams.versionId = target.versionId;
-  } else if (sourceEntryId) {
-    navigateParams.entryId = sourceEntryId;
-  }
+  const previewRouteParams: Record<string, string> = isRewrite && rewriteEntry
+    ? {
+        bookId,
+        entryId: rewriteEntry.id,
+        ...(isReaction ? { mode: 'rewrite' } : {}),
+        ...(target.versionId ? { versionId: target.versionId } : {}),
+      }
+    : {
+        bookId: sourceBookId,
+        ...(sourceEntryId ? { entryId: sourceEntryId } : {}),
+      };
+  const navigateParams: Record<string, string> = { ...previewRouteParams };
   const preview: DiaryPreview = {
-    action: isReaction ? 'read-reaction' : isRewrite ? 'rewrite' : 'generate',
+    action: isRewrite ? 'rewrite' : isReaction ? 'read-reaction' : 'generate',
     bookId,
     bookTitle,
     content: parsed.data.content,
@@ -1600,6 +1735,7 @@ function reparseFailedDraft() {
     perspective: perspective ||
       (storedPerspective ? resolveDiaryPerspective(storedPerspective) : null) || { name: '当前视角' },
     raw: rawOutput,
+    ...(isReaction && isRewrite ? { rewriteKind: 'read-reaction' as const } : {}),
     sourceBookId,
     sourceEntryId,
     sourceFloorEnd: getSourceLastFloor(draft.source),

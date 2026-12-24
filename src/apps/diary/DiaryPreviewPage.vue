@@ -22,6 +22,7 @@ import type { RawOutputSemantics } from '@/type/generation';
 
 const props = defineProps<{
   action: 'generate' | 'read-reaction' | 'rewrite';
+  isReaction?: boolean;
   occurredAt: string;
   perspectiveName: string;
   rawOutputSemantics?: RawOutputSemantics;
@@ -35,12 +36,13 @@ defineEmits<{ back: []; reparse: []; save: [] }>();
 const content = defineModel<string>('content', { required: true });
 const raw = defineModel<string>('raw', { required: true });
 const reasoning = defineModel<string>('reasoning', { default: '' });
-const displayTitle = computed(() => (props.action === 'read-reaction' ? `📖 ${props.title}` : props.title));
+const isReactionPreview = computed(() => props.action === 'read-reaction' || Boolean(props.isReaction));
+const displayTitle = computed(() => (isReactionPreview.value ? `📖 ${props.title}` : props.title));
 const saveLabel = computed(() => {
   if (props.action === 'read-reaction') return '保存阅读反应';
   return props.action === 'rewrite' ? '保存为新版本' : '保存日记';
 });
 const sourceLabel = computed(
-  () => props.occurredAt || (props.action === 'read-reaction' ? '阅读反应预览' : '日记预览'),
+  () => props.occurredAt || (isReactionPreview.value ? '阅读反应预览' : '日记预览'),
 );
 </script>

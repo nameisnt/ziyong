@@ -29,15 +29,20 @@ export const DiaryReadReactionGenerateConfigSchema = z.object({
   appPrompt: z.string(),
   bookId: z.string().default(''),
   bookTitle: z.string().default(''),
+  entryId: z.string().default(''),
   occurredAt: z.string().default(''),
   outputFormat: z.string(),
   perspective: z.object({
     id: z.string().optional(),
     name: z.string(),
   }),
+  sourceBookId: z.string().default(''),
   sourceContent: z.string(),
+  sourceEntryId: z.string().default(''),
+  sourceTitle: z.string().default(''),
   specialPrompt: z.string().default(''),
   userRequirement: z.string().default(''),
+  versionId: z.string().default(''),
 });
 export type DiaryReadReactionGenerateConfig = z.infer<typeof DiaryReadReactionGenerateConfigSchema>;
 
@@ -154,7 +159,9 @@ function buildDiaryTaskInstruction(config: DiaryGenerateConfig) {
 }
 
 function buildDiaryReactionContext(config: DiaryReadReactionGenerateConfig) {
-  return ['以下是被阅读的日记正文，请先读完再写读后反应：', config.sourceContent].filter(Boolean).join('\n\n');
+  const content = config.sourceContent.trim();
+  if (!content) return '';
+  return ['以下是被阅读的日记正文，请先读完再写读后反应：', content].join('\n\n');
 }
 
 function buildDiaryReactionTaskInstruction(config: DiaryReadReactionGenerateConfig) {
@@ -167,6 +174,14 @@ function buildDiaryReactionTaskInstruction(config: DiaryReadReactionGenerateConf
 }
 
 export function createDiaryGenerationAdapter(diaryStore: {
+  appendEntryVersion?: (
+    bookId: string,
+    entryId: string,
+    input: Pick<DiaryEntry, 'title' | 'content'> & {
+      cleanup?: ContentCleanupSnapshot;
+      generationRecord?: DiaryEntry['generationRecord'];
+    },
+  ) => { entry: DiaryEntry; version: { id: string } } | null;
   createEntry: (
     input: Pick<DiaryEntry, 'title' | 'content' | 'occurredAt' | 'kind' | 'readers'> & {
       perspective: CharacterRef;
@@ -209,6 +224,23 @@ export function createDiaryGenerationAdapter(diaryStore: {
       };
     },
     async save(result, context) {
+      if (context.config.entryId && context.config.bookId && diaryStore.appendEntryVersion) {
+        const saved = diaryStore.appendEntryVersion(context.config.bookId, context.config.entryId, {
+          content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
+          generationRecord: context.generationRecord,
+          title: result.title,
+        });
+        if (!saved) {
+          throw new Error('目标日记不存在，无法保存重写版本');
+        }
+        return {
+          bookId: context.config.bookId,
+          entityId: saved.entry.id,
+          entry: saved.entry,
+          versionId: saved.version.id,
+        };
+      }
       const sourceFloorEnd = getSourceLastFloor(context.source);
       const created = diaryStore.createEntry({
         bookId: context.config.bookId,
@@ -236,11 +268,19 @@ export function createDiaryGenerationAdapter(diaryStore: {
   } satisfies GenerationAdapter<
     DiaryGenerateConfig,
     DiaryGeneratedResult,
-    { bookId: string; entityId: string; entry: DiaryEntry }
+    { bookId: string; entityId: string; entry: DiaryEntry; versionId?: string }
   >;
 }
 
 export function createDiaryReadReactionGenerationAdapter(diaryStore: {
+  appendEntryVersion?: (
+    bookId: string,
+    entryId: string,
+    input: Pick<DiaryEntry, 'title' | 'content'> & {
+      cleanup?: ContentCleanupSnapshot;
+      generationRecord?: DiaryEntry['generationRecord'];
+    },
+  ) => { entry: DiaryEntry; version: { id: string } } | null;
   createEntry: (
     input: Pick<DiaryEntry, 'title' | 'content' | 'occurredAt' | 'kind' | 'readers'> & {
       perspective: CharacterRef;
@@ -284,6 +324,23 @@ export function createDiaryReadReactionGenerationAdapter(diaryStore: {
       };
     },
     async save(result, context) {
+      if (context.config.entryId && context.config.bookId && diaryStore.appendEntryVersion) {
+        const saved = diaryStore.appendEntryVersion(context.config.bookId, context.config.entryId, {
+          content: result.content,
+          cleanup: captureContentCleanupSnapshot(context.replay.tavernPresetName),
+          generationRecord: context.generationRecord,
+          title: result.title,
+        });
+        if (!saved) {
+          throw new Error('目标阅读反应不存在，无法保存重写版本');
+        }
+        return {
+          bookId: context.config.bookId,
+          entityId: saved.entry.id,
+          entry: saved.entry,
+          versionId: saved.version.id,
+        };
+      }
       const sourceFloorEnd = getSourceLastFloor(context.source);
       const created = diaryStore.createEntry({
         bookId: context.config.bookId || undefined,
@@ -311,6 +368,6 @@ export function createDiaryReadReactionGenerationAdapter(diaryStore: {
   } satisfies GenerationAdapter<
     DiaryReadReactionGenerateConfig,
     DiaryGeneratedResult,
-    { bookId: string; entityId: string; entry: DiaryEntry }
+    { bookId: string; entityId: string; entry: DiaryEntry; versionId?: string }
   >;
 }
