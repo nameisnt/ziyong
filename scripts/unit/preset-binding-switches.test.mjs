@@ -100,6 +100,9 @@ function fixture(equivalent = (a, b) => a === b) {
           areChatScopeKeysEquivalent: equivalent,
           isPlaceholderChatScopeKey: key => !key,
         },
+        '@/util/debouncedPersist': {
+          createDebouncedPersist: fn => ({ schedule: fn, flush: fn, cancel: () => {}, dispose: () => {} }),
+        },
         '@/util/zod': { validateInplace: (schema, value) => schema.parse(value) },
         '@sillytavern/script': { saveSettingsDebounced: () => {} },
         '@sillytavern/scripts/extensions': { extension_settings: settings },

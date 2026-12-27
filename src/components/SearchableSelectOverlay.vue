@@ -52,8 +52,8 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown, true);
   document.addEventListener('click', onDocumentClick, true);
   document.addEventListener('keydown', onDocumentKeyDown, true);
-  document.addEventListener('scroll', requestPositionUpdate, true);
-  window.addEventListener('resize', requestPositionUpdate);
+  document.addEventListener('scroll', requestPositionUpdate, { capture: true, passive: true });
+  window.addEventListener('resize', requestPositionUpdate, { passive: true });
 });
 
 onBeforeUnmount(() => {

@@ -41,6 +41,8 @@ let stopChatChanged: { stop: () => void } | null = null;
 let stopChatRenamed: { stop: () => void } | null = null;
 let stopChatFloorBackup: { stop: () => void } | null = null;
 let targetObserver: MutationObserver | null = null;
+let observedTarget: Node | null = null;
+let targetSyncQueued = false;
 let menuTarget: HTMLElement | null = null;
 
 async function tryRecoverCurrentScope() {
@@ -68,14 +70,24 @@ function scheduleCurrentScopeRecovery() {
   });
 }
 
+function observeMenuContainer(target: Node, subtree: boolean) {
+  if (!targetObserver || observedTarget === target) return;
+  targetObserver.disconnect();
+  targetObserver.observe(target, subtree ? { childList: true, subtree: true } : { childList: true });
+  observedTarget = target;
+}
+
 function syncTeleportTargets() {
   if (menuTarget?.isConnected && menuTarget.closest('#extensionsMenu')) {
     menuTargetReady.value = true;
+    const menu = menuTarget.closest<HTMLElement>('#extensionsMenu');
+    if (menu) observeMenuContainer(menu, false);
     return;
   }
   const menu = document.querySelector<HTMLElement>('#extensionsMenu');
   if (!menu) {
     menuTargetReady.value = false;
+    if (document.body) observeMenuContainer(document.body, true);
     return;
   }
 
@@ -90,17 +102,23 @@ function syncTeleportTargets() {
   }
   menuTarget = target;
   menuTargetReady.value = true;
+  observeMenuContainer(menu, false);
+}
+
+function scheduleTeleportTargetSync() {
+  if (targetSyncQueued) return;
+  targetSyncQueued = true;
+  queueMicrotask(() => {
+    targetSyncQueued = false;
+    syncTeleportTargets();
+  });
 }
 
 onMounted(() => {
   worldSlots.startAutoSync();
   stopChatFloorBackup = startChatFloorBackupService();
+  targetObserver = new MutationObserver(scheduleTeleportTargetSync);
   syncTeleportTargets();
-  targetObserver = new MutationObserver(syncTeleportTargets);
-  targetObserver.observe(document.body, {
-    childList: true,
-    subtree: true,
-  });
   scheduleCurrentScopeRecovery();
 
   stopChatChanged = onTavernEvent('CHAT_CHANGED', () => {

@@ -1,3 +1,4 @@
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import type { RegexDisplayRenderMode } from '@/util/regexDisplay';
 import { deleteContentRegexUsages, migrateOriginalRegexUsages, moveRegexRulesToGroup } from '@/util/regexDisplay';
 import { validateInplace } from '@/util/zod';
@@ -176,11 +177,15 @@ export function createRegexDisplayRule(partial: Partial<RegexDisplayRule> = {}):
 export const useRegexDisplayStore = defineStore('regex-display', () => {
   const settings = ref<RegexDisplaySettings>(readSettings(_.get(extension_settings, regexDisplayField, {})));
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    _.set(extension_settings, regexDisplayField, readSettings(klona(settings.value)));
+    void saveSettingsDebounced();
+  });
+
   watch(
     settings,
-    nextSettings => {
-      _.set(extension_settings, regexDisplayField, readSettings(klona(nextSettings)));
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );
@@ -376,6 +381,7 @@ export const useRegexDisplayStore = defineStore('regex-display', () => {
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     settings.value = readSettings(_.get(extension_settings, regexDisplayField, {}));
   }
 

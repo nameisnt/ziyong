@@ -2,6 +2,7 @@
 import { saveSettingsDebounced } from '@sillytavern/script';
 import { extension_settings } from '@sillytavern/scripts/extensions';
 import { getCurrentChatScopeKey, isPlaceholderChatScopeKey } from '@/store/chatScoped';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { onTavernEvent } from '@/util/runtime';
 import { regexDisplayField, useRegexDisplayStore } from '@/apps/regex-display/store';
 import {
@@ -77,12 +78,17 @@ export const useStatusDisplayStore = defineStore('statusDisplay', () => {
   const configError = ref(parsed.success ? '' : parsed.error.issues[0]?.message || '状态栏配置格式无效');
   const rawConfig = shallowRef(klona(raw));
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    if (configError.value) return;
+    _.set(extension_settings, statusDisplayField, StatusDisplaySettingsSchema.parse(klona(settings.value)));
+    void saveSettingsDebounced();
+  });
+
   watch(
     settings,
-    nextSettings => {
+    () => {
       if (configError.value) return;
-      _.set(extension_settings, statusDisplayField, StatusDisplaySettingsSchema.parse(klona(nextSettings)));
-      void saveSettingsDebounced();
+      debouncedPersist.schedule();
     },
     { deep: true },
   );
@@ -172,6 +178,7 @@ export const useStatusDisplayStore = defineStore('statusDisplay', () => {
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     const nextRaw = _.get(extension_settings, statusDisplayField, {});
     const next = StatusDisplaySettingsSchema.safeParse(nextRaw);
     configError.value = next.success ? '' : next.error.issues[0]?.message || '状态栏配置格式无效';

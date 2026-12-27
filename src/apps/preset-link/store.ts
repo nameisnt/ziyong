@@ -9,6 +9,7 @@ import {
 } from './promptSwitches';
 import { createPresetRegexNoticeGuard, getEnabledPresetRegexCount, reloadCurrentChatForPresetRegex } from './api';
 import { areChatScopeKeysEquivalent, getCurrentChatScopeKey, isPlaceholderChatScopeKey } from '@/store/chatScoped';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { validateInplace } from '@/util/zod';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
@@ -170,11 +171,15 @@ export const usePresetLinkStore = defineStore('preset-link', () => {
   let recentReloadKey = '';
   let recentReloadExpiresAt = 0;
 
+  const debouncedPersist = createDebouncedPersist(() => {
+    _.set(extension_settings, presetLinkField, klona(settings.value));
+    void saveSettingsDebounced();
+  });
+
   watch(
     settings,
-    value => {
-      _.set(extension_settings, presetLinkField, klona(value));
-      void saveSettingsDebounced();
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );
@@ -575,6 +580,7 @@ export const usePresetLinkStore = defineStore('preset-link', () => {
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     settings.value = readSettings(_.get(extension_settings, presetLinkField, {}));
     revision.value += 1;
   }

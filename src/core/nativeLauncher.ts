@@ -94,7 +94,10 @@ export function ensureNativeLauncher(onOpen?: (event?: Event) => void, buildMark
   let manuallyPositioned = false;
   let suppressClickUntil = 0;
 
-  const syncPosition = () => {
+  let syncFrame = 0;
+  const applyPosition = () => {
+    syncFrame = 0;
+    if (launcher.style.display === 'none') return;
     const current = manuallyPositioned
       ? {
           left: Number.parseFloat(launcher.style.left),
@@ -102,6 +105,11 @@ export function ensureNativeLauncher(onOpen?: (event?: Event) => void, buildMark
         }
       : getDefaultLauncherPosition();
     placeLauncher(launcher, clampLauncherPosition(current.left, current.top));
+  };
+
+  const syncPosition = () => {
+    if (launcher.style.display === 'none' || syncFrame) return;
+    syncFrame = window.requestAnimationFrame(applyPosition);
   };
 
   const openPhone = (event?: Event) => {
@@ -146,13 +154,13 @@ export function ensureNativeLauncher(onOpen?: (event?: Event) => void, buildMark
     pointerId = null;
     moved = false;
   });
-  window.addEventListener('resize', syncPosition);
+  window.addEventListener('resize', syncPosition, { passive: true });
   window.addEventListener('orientationchange', syncPosition);
   window.visualViewport?.addEventListener('resize', syncPosition);
-  window.visualViewport?.addEventListener('scroll', syncPosition);
+  window.visualViewport?.addEventListener('scroll', syncPosition, { passive: true });
 
   document.body.appendChild(launcher);
-  syncPosition();
+  applyPosition();
   syncNativeLauncherVisibility();
   return launcher;
 }

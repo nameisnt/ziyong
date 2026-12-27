@@ -96,6 +96,7 @@
         'pc-reader-tool',
         {
           dragging: toolDrag.moved,
+          snapping: toolSnapping,
           'is-edge-tucked': toolEdgeTucked && toolEdgeDockActive && !toolDrag.moved && !toolMenuOpen,
           'dock-left': toolDockSide === 'left',
           'dock-right': toolDockSide === 'right',
@@ -240,6 +241,7 @@ import {
 import {
   buildReaderScrollKey,
   clearReaderScrollPosition,
+  flushReaderScrollMemory,
   getReaderScrollPosition,
   saveReaderScrollPosition,
 } from '@/util/readerScrollMemory';
@@ -437,19 +439,22 @@ function flushCurrentScrollPosition() {
     scrollSaveTimer = null;
   }
   if (activeScrollEl && scrollMemoryKey.value) {
-    saveReaderScrollPosition(scrollMemoryKey.value, activeScrollEl.scrollTop);
+    saveReaderScrollPosition(scrollMemoryKey.value, activeScrollEl.scrollTop, { persist: true });
+    return;
   }
+  flushReaderScrollMemory();
 }
 
 function handleReaderScroll() {
-  const key = scrollMemoryKey.value;
-  const scroller = activeScrollEl;
-  if (!key || !scroller) return;
-  if (scrollSaveTimer !== null) window.clearTimeout(scrollSaveTimer);
+  if (scrollSaveTimer !== null) return;
   scrollSaveTimer = window.setTimeout(() => {
     scrollSaveTimer = null;
-    saveReaderScrollPosition(key, scroller.scrollTop);
-  }, 140);
+    const key = scrollMemoryKey.value;
+    const scroller = activeScrollEl;
+    if (!key || !scroller) return;
+    // 滚动期间只更新内存 Map，避免在阅读滑动时触发同步 sessionStorage 写盘导致卡顿。
+    saveReaderScrollPosition(key, scroller.scrollTop, { persist: false });
+  }, 350);
 }
 
 function bindReaderScroller() {
@@ -496,12 +501,17 @@ const shellEl = ref<HTMLElement | null>(null);
 const toolEl = ref<HTMLElement | null>(null);
 const toolPosition = reactive({ x: -1, y: -1 });
 const toolPositioned = ref(false);
+const toolSnapping = ref(false);
 const toolDockSide = ref<FloatBallDockSide>(settingsStore.settings.readerToolSide);
 const toolIsMobileViewport = ref(isMobileFloatBallViewport());
 const toolEdgeTucked = ref(false);
 const toolDrag = reactive({ moved: false, offsetX: 0, offsetY: 0, pointerId: -1, startX: 0, startY: 0 });
 let suppressToolClick = false;
 let toolEdgeHideTimer: number | null = null;
+let toolSnapTimer: number | null = null;
+let toolResizeFrame: number | null = null;
+let lastToolShellWidth = 0;
+let lastToolShellHeight = 0;
 const toolEdgeDockActive = computed(() =>
   shouldFloatBallEdgeDock(settingsStore.settings.floatBallEdgeDockMode, toolIsMobileViewport.value),
 );
@@ -639,6 +649,14 @@ function clearToolEdgeHideTimer() {
   toolEdgeHideTimer = null;
 }
 
+function clearToolSnapTimer() {
+  if (toolSnapTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(toolSnapTimer);
+  }
+  toolSnapTimer = null;
+  toolSnapping.value = false;
+}
+
 function scheduleToolEdgeTuck() {
   clearToolEdgeHideTimer();
   if (typeof window === 'undefined') return;
@@ -660,32 +678,50 @@ function scheduleToolEdgeTuck() {
   }, FLOAT_BALL_EDGE_HIDE_DELAY_MS);
 }
 
-function syncToolPositionFromSettings() {
+function syncToolPositionFromSettings(options?: {
+  containerWidth?: number;
+  containerHeight?: number;
+  force?: boolean;
+  refreshViewport?: boolean;
+}) {
   const shell = shellEl.value;
   if (!shell || shell.clientWidth <= 0 || shell.clientHeight <= 0) return;
-  toolIsMobileViewport.value = isMobileFloatBallViewport();
-  const tool = toolEl.value;
-  const toolWidth = tool?.offsetWidth || 36;
-  const toolHeight = tool?.offsetHeight || 36;
+  const containerWidth = Math.round(options?.containerWidth ?? shell.clientWidth);
+  const containerHeight = Math.round(options?.containerHeight ?? shell.clientHeight);
+  if (containerWidth <= 0 || containerHeight <= 0) return;
+  if (
+    !options?.force &&
+    toolPositioned.value &&
+    containerWidth === lastToolShellWidth &&
+    containerHeight === lastToolShellHeight
+  ) {
+    return;
+  }
+  const widthChanged = containerWidth !== lastToolShellWidth;
+  lastToolShellWidth = containerWidth;
+  lastToolShellHeight = containerHeight;
+  if (options?.refreshViewport || widthChanged || !toolPositioned.value) {
+    toolIsMobileViewport.value = isMobileFloatBallViewport();
+  }
   const resolved = resolveReaderToolPosition({
-    containerWidth: shell.clientWidth,
-    containerHeight: shell.clientHeight,
-    toolWidth,
-    toolHeight,
+    containerWidth,
+    containerHeight,
+    toolWidth: 36,
+    toolHeight: 36,
     side: settingsStore.settings.readerToolSide,
     xRatio: settingsStore.settings.readerToolXRatio,
     yRatio: settingsStore.settings.readerToolYRatio,
     edgeDockActive: toolEdgeDockActive.value,
   });
   if (!resolved) return;
-  toolPosition.x = resolved.x;
-  toolPosition.y = resolved.y;
-  toolDockSide.value = resolved.side;
+  if (toolPosition.x !== resolved.x) toolPosition.x = resolved.x;
+  if (toolPosition.y !== resolved.y) toolPosition.y = resolved.y;
+  if (toolDockSide.value !== resolved.side) toolDockSide.value = resolved.side;
   toolPositioned.value = true;
   if (!toolEdgeDockActive.value || toolMenuOpen.value) {
     clearToolEdgeHideTimer();
     toolEdgeTucked.value = false;
-  } else if (!toolEdgeTucked.value) {
+  } else if (!toolEdgeTucked.value && toolEdgeHideTimer === null) {
     scheduleToolEdgeTuck();
   }
 }
@@ -751,6 +787,14 @@ function finishToolDrag(event?: PointerEvent) {
   toolDrag.pointerId = -1;
   toolDrag.moved = false;
   if (moved) {
+    if (toolEdgeDockActive.value) {
+      clearToolSnapTimer();
+      toolSnapping.value = true;
+      toolSnapTimer = window.setTimeout(() => {
+        toolSnapTimer = null;
+        toolSnapping.value = false;
+      }, 260);
+    }
     const snapped = applyToolDragPosition(toolPosition.x, toolPosition.y, toolEdgeDockActive.value);
     if (snapped) {
       settingsStore.setReaderToolPosition(snapped.side, snapped.xRatio, snapped.yRatio);
@@ -788,7 +832,7 @@ watch(
     settingsStore.settings.readerToolYRatio,
   ],
   () => {
-    if (!toolDrag.moved) syncToolPositionFromSettings();
+    if (!toolDrag.moved) syncToolPositionFromSettings({ force: true, refreshViewport: true });
   },
 );
 
@@ -834,26 +878,47 @@ async function toggleSimplified() {
 }
 
 let toolResizeObserver: ResizeObserver | null = null;
+function scheduleToolResizeSync(width?: number, height?: number, refreshViewport = false) {
+  if (toolDrag.moved || typeof window === 'undefined') return;
+  if (toolResizeFrame !== null) window.cancelAnimationFrame(toolResizeFrame);
+  toolResizeFrame = window.requestAnimationFrame(() => {
+    toolResizeFrame = null;
+    if (!toolDrag.moved) {
+      syncToolPositionFromSettings({
+        containerWidth: width,
+        containerHeight: height,
+        refreshViewport,
+      });
+    }
+  });
+}
 function handleViewportResize() {
-  if (!toolDrag.moved) syncToolPositionFromSettings();
+  scheduleToolResizeSync(undefined, undefined, true);
 }
 onMounted(() => {
   nextTick(() => {
-    syncToolPositionFromSettings();
+    syncToolPositionFromSettings({ force: true, refreshViewport: true });
     void restoreOrResetReaderScroll();
   });
   if (typeof ResizeObserver === 'function' && shellEl.value) {
-    toolResizeObserver = new ResizeObserver(() => {
-      if (!toolDrag.moved) syncToolPositionFromSettings();
+    toolResizeObserver = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      scheduleToolResizeSync(rect.width, rect.height, false);
     });
     toolResizeObserver.observe(shellEl.value);
   }
-  window.addEventListener('resize', handleViewportResize);
-  window.addEventListener('orientationchange', handleViewportResize);
+  window.addEventListener('resize', handleViewportResize, { passive: true });
+  window.addEventListener('orientationchange', handleViewportResize, { passive: true });
 });
 
 onBeforeUnmount(() => {
   clearToolEdgeHideTimer();
+  clearToolSnapTimer();
+  if (toolResizeFrame !== null && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(toolResizeFrame);
+    toolResizeFrame = null;
+  }
   flushCurrentScrollPosition();
   if (activeScrollEl) {
     activeScrollEl.removeEventListener('scroll', handleReaderScroll);
@@ -993,6 +1058,10 @@ defineExpose({ hideFooter, toggleFooter });
   z-index: 7;
   width: 36px;
   height: 36px;
+  contain: layout style;
+}
+
+.pc-reader-tool.snapping {
   transition:
     left 0.24s cubic-bezier(0.22, 1, 0.36, 1),
     top 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1014,30 +1083,32 @@ defineExpose({ hideFooter, toggleFooter });
     0 7px 20px color-mix(in srgb, var(--pc-text) 26%, transparent 74%);
   touch-action: none;
   font-size: 13px;
+  transform: translate3d(0, 0, 0);
+  will-change: transform, opacity;
   transition:
     transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.24s ease;
 }
 
 .pc-reader-tool.is-edge-tucked.dock-right .pc-reader-tool-trigger {
-  transform: translateX(46%);
+  transform: translate3d(46%, 0, 0);
   opacity: 0.62;
 }
 
 .pc-reader-tool.is-edge-tucked.dock-left .pc-reader-tool-trigger {
-  transform: translateX(-46%);
+  transform: translate3d(-46%, 0, 0);
   opacity: 0.62;
 }
 
 .pc-reader-tool.is-edge-tucked.dock-right .pc-reader-tool-trigger:hover,
 .pc-reader-tool.is-edge-tucked.dock-right .pc-reader-tool-trigger:focus-visible {
-  transform: translateX(12%);
+  transform: translate3d(12%, 0, 0);
   opacity: 0.92;
 }
 
 .pc-reader-tool.is-edge-tucked.dock-left .pc-reader-tool-trigger:hover,
 .pc-reader-tool.is-edge-tucked.dock-left .pc-reader-tool-trigger:focus-visible {
-  transform: translateX(-12%);
+  transform: translate3d(-12%, 0, 0);
   opacity: 0.92;
 }
 

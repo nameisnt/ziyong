@@ -1,3 +1,4 @@
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { validateInplace } from '@/util/zod';
 import { extractMessageReasoning } from '@/util/messageReasoning';
 import { resolveReaderBodySourceRange, transformReaderMessages, type ReaderBodySourceRange } from '@/util/readerRegex';
@@ -331,10 +332,12 @@ export const useReaderStore = defineStore('reader', () => {
     void saveSettingsDebounced();
   }
 
+  const debouncedPersist = createDebouncedPersist(() => persist(settings.value));
+
   watch(
     settings,
-    nextSettings => {
-      persist(nextSettings);
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );
@@ -495,6 +498,7 @@ export const useReaderStore = defineStore('reader', () => {
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     settings.value = readReaderSettings(_.get(extension_settings, readerSettingsField, {}));
     resetAllCaches();
   }

@@ -1,3 +1,4 @@
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import {
   migrateLegacyMvuStorage,
   shouldImportLegacyMvuStorage,
@@ -85,9 +86,12 @@ export const useMvuModifierPersistenceStore = defineStore('mvuModifierPersistenc
     void saveSettingsDebounced();
   }
 
-  watch(settings, nextSettings => persist(nextSettings), { deep: true });
+  const debouncedPersist = createDebouncedPersist(() => persist(settings.value));
+
+  watch(settings, () => debouncedPersist.schedule(), { deep: true });
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     const next = readSettings(_.get(extension_settings, mvuModifierField));
     configError.value = next.error;
     rawConfig.value = next.rawData;

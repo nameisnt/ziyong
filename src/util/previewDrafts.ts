@@ -1,7 +1,8 @@
 import { usePreviewSession } from '@/composables/usePreviewSession';
 import { usePhoneStore, type PhonePreviewSessionStatus, type PhoneRoute } from '@/store/phone';
 import { usePreviewDraftStore } from '@/store/previewDrafts';
-import { computed, ref, watch, type Ref } from 'vue';
+import { createDebouncedPersist } from '@/util/debouncedPersist';
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
 
 export interface PreviewDraftPersistenceOptions<TPreview> {
   appId: string;
@@ -47,10 +48,12 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
   }
 
   function beginPreviewDraft() {
+    debouncedDraftPersist.cancel();
     activeDraftId.value = null;
   }
 
   function persistPreviewDraft(routeParams?: Record<string, string>) {
+    debouncedDraftPersist.cancel();
     const preview = options.getPreview();
     if (!preview) return null;
     const title = typeof options.title === 'function' ? options.title() : options.title;
@@ -71,10 +74,15 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
   }
 
   function clearPreviewDraft() {
+    debouncedDraftPersist.cancel();
     if (!activeDraftId.value) return;
     previewDrafts.deletePreviewDraft(activeDraftId.value);
     activeDraftId.value = null;
   }
+
+  const debouncedDraftPersist = createDebouncedPersist(() => {
+    if (options.getPreview()) persistPreviewDraft();
+  }, 250);
 
   function openPreviewDraft(id = draft.value?.id || '') {
     const saved = restorePreviewDraft(id);
@@ -140,10 +148,16 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
   watch(
     () => options.getPreview(),
     preview => {
-      if (preview) persistPreviewDraft();
+      if (preview) debouncedDraftPersist.schedule();
+      else debouncedDraftPersist.cancel();
     },
     { deep: true },
   );
+
+  onScopeDispose(() => {
+    debouncedDraftPersist.flush();
+    debouncedDraftPersist.dispose();
+  });
 
   return {
     activeDraftId,

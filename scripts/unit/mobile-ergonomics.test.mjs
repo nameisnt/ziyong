@@ -60,4 +60,38 @@ test('mid-stream interruption preserves partial output as failed draft and Reade
   assert.match(shell, /buildReaderScrollKey/u);
   assert.match(shell, /restoreOrResetReaderScroll/u);
   assert.match(shell, /flushCurrentScrollPosition/u);
+  assert.match(shell, /saveReaderScrollPosition\(key, scroller\.scrollTop, \{ persist: false \}\)/u);
+  assert.match(shell, /\.pc-reader-tool\.snapping\s*\{/u);
+  assert.match(shell, /will-change:\s*transform,\s*opacity/u);
+});
+
+test('readerScrollMemory defers sessionStorage writes when persist is false until explicitly flushed', async () => {
+  let setItemCalls = 0;
+  let stored = '';
+  const prevStorage = globalThis.sessionStorage;
+  globalThis.sessionStorage = {
+    getItem: () => stored || null,
+    setItem: (_k, value) => {
+      setItemCalls += 1;
+      stored = value;
+    },
+  };
+  try {
+    const { flushReaderScrollMemory, getReaderScrollPosition, saveReaderScrollPosition } =
+      await loadReaderScrollMemory();
+    saveReaderScrollPosition('reader::chat:1', 320, { persist: false });
+    saveReaderScrollPosition('reader::chat:1', 640, { persist: false });
+    assert.equal(getReaderScrollPosition('reader::chat:1'), 640);
+    assert.equal(setItemCalls, 0);
+
+    flushReaderScrollMemory();
+    assert.equal(setItemCalls, 1);
+    assert.match(stored, /"reader::chat:1",640/u);
+
+    // Calling flush again when clean does not re-write sessionStorage
+    flushReaderScrollMemory();
+    assert.equal(setItemCalls, 1);
+  } finally {
+    globalThis.sessionStorage = prevStorage;
+  }
 });

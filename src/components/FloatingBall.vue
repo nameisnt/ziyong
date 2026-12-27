@@ -7,6 +7,7 @@
         'pc-float-ball',
         {
           'is-dragging': dragging,
+          'is-snapping': snapping,
           'is-edge-tucked': edgeTucked && edgeDockActive && !dragging,
           'dock-left': dockSide === 'left',
           'dock-right': dockSide === 'right',
@@ -55,8 +56,11 @@ const startY = ref(0);
 const originX = ref(0);
 const originY = ref(0);
 const dragging = ref(false);
+const snapping = ref(false);
 const suppressClickUntil = ref(0);
 let edgeHideTimer: number | null = null;
+let snapTimer: number | null = null;
+let resizeFrame: number | null = null;
 
 const visible = computed(() => settings.value.floatBallEnabled && !isOpen.value);
 const edgeDockActive = computed(() =>
@@ -165,12 +169,31 @@ function onPointerMove(event: PointerEvent) {
   dockSide.value = next.side;
 }
 
+function clearSnapTimer() {
+  if (snapTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(snapTimer);
+  }
+  snapTimer = null;
+  snapping.value = false;
+}
+
+function triggerSnapTransition() {
+  if (!edgeDockActive.value || typeof window === 'undefined') return;
+  clearSnapTimer();
+  snapping.value = true;
+  snapTimer = window.setTimeout(() => {
+    snapTimer = null;
+    snapping.value = false;
+  }, 240);
+}
+
 function onPointerUp(event: PointerEvent) {
   if (pointerId.value !== event.pointerId) return;
   buttonEl.value?.releasePointerCapture?.(event.pointerId);
 
   const wasDragging = dragging.value;
   if (wasDragging) {
+    triggerSnapTransition();
     const snapped = clampPosition(x.value, y.value, edgeDockActive.value);
     x.value = snapped.x;
     y.value = snapped.y;
@@ -194,6 +217,7 @@ function onPointerCancel(event: PointerEvent) {
   buttonEl.value?.releasePointerCapture?.(event.pointerId);
   pointerId.value = null;
   if (dragging.value && edgeDockActive.value) {
+    triggerSnapTransition();
     const snapped = clampPosition(x.value, y.value, true);
     x.value = snapped.x;
     y.value = snapped.y;
@@ -232,12 +256,26 @@ watch(visible, nextVisible => {
   }
 });
 
+function scheduleResizeSync() {
+  if (typeof window === 'undefined') return;
+  if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame);
+  resizeFrame = window.requestAnimationFrame(() => {
+    resizeFrame = null;
+    syncPositionFromSettings();
+  });
+}
+
 onBeforeUnmount(() => {
   clearEdgeHideTimer();
+  clearSnapTimer();
+  if (resizeFrame !== null && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(resizeFrame);
+    resizeFrame = null;
+  }
 });
 
-useEventListener(window, 'resize', syncPositionFromSettings);
-useEventListener(window, 'orientationchange', syncPositionFromSettings);
+useEventListener(window, 'resize', scheduleResizeSync, { passive: true });
+useEventListener(window, 'orientationchange', scheduleResizeSync, { passive: true });
 useEventListener(document, 'visibilitychange', () => {
   if (!document.hidden) syncPositionFromSettings();
 });
@@ -265,11 +303,18 @@ useEventListener(document, 'visibilitychange', () => {
   user-select: none;
   cursor: pointer;
   font-size: 18px;
+  contain: layout style;
+  will-change: transform, opacity;
+  transition:
+    transform 240ms ease,
+    opacity 240ms ease;
+}
+
+.pc-float-ball.is-snapping {
   transition:
     left 220ms ease,
     transform 240ms ease,
-    opacity 240ms ease,
-    box-shadow 220ms ease;
+    opacity 240ms ease;
 }
 
 .pc-float-ball.is-dragging {

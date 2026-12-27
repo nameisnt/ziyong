@@ -1,3 +1,4 @@
+import { createDebouncedPersist } from '@/util/debouncedPersist';
 import { validateInplace } from '@/util/zod';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
@@ -284,14 +285,16 @@ export const useBaguStore = defineStore('bagu', () => {
     void saveSettingsDebounced();
   }
 
+  const debouncedPersist = createDebouncedPersist(() => persist(data.value));
+
   if (shouldResetInitialData) {
     persist(data.value);
   }
 
   watch(
     data,
-    nextData => {
-      persist(nextData);
+    () => {
+      debouncedPersist.schedule();
     },
     { deep: true },
   );
@@ -376,6 +379,7 @@ export const useBaguStore = defineStore('bagu', () => {
   }
 
   function rehydrateFromSettings() {
+    debouncedPersist.cancel();
     const nextData = normalizeSettings(validateInplace(BaguSettingsSchema, _.get(extension_settings, baguField, {})));
     data.value = shouldUseDefaultSettings(nextData) ? normalizeSettings(createDefaultBaguSettings()) : nextData;
   }

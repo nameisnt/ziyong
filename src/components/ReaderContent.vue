@@ -58,6 +58,7 @@ const renderedContent = computed(() => renderMarkdown(displayContent.value));
   font-family: var(--pc-reader-font-family);
   overflow: auto;
   white-space: pre-wrap;
+  contain: layout style;
 }
 
 .pc-reader-content :deep(*) {

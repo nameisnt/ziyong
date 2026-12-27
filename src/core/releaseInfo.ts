@@ -4,6 +4,14 @@ export const RUNNING_VERSION = manifest.version;
 export const RELEASE_SEEN_FIELD = 'sillytavern_phone_last_seen_release';
 export const RELEASE_HISTORY = [
   {
+    version: '1.2.40',
+    notes: [
+      '修复阅读长文滑动时偶发卡顿：阅读进度记忆改为滚动期间仅在内存中轻量节流更新、不再在每次滑动停顿时同步写入 sessionStorage，仅在切章、退页、切后台或关闭页面时统一落盘。',
+      '优化阅读工具与桌面悬浮球渲染流畅度：ResizeObserver 与窗口缩放统一合并到动画帧并跳过无变化回调，left/top 吸附动画仅在拖动松手瞬间开启，并用独立合成层与布局隔离避免半隐藏动画连带重绘正文。',
+      '全站流畅度排查与收口：缩小魔棒入口 MutationObserver 监听范围（从整页 document.body 全子树收窄至 #extensionsMenu 直接子元素）；预览草稿编辑改为 250ms 防抖保存；原生兜底按钮与下拉框全局监听补齐 passive 与隐藏跳过；为剩余 6 个配置 Store（八股、阅读器、显示正则、状态栏、预设关联、MVU）统一补齐 180ms 写盘防抖合批。',
+    ],
+  },
+  {
     version: '1.2.39',
     notes: [
       '阅读界面的「阅读工具（☰）」悬浮按钮升级：修复切换或收起手机面板时容器宽高变 0 导致按钮总被压回左上角的问题，并改为全局共用记住你拖好的停靠侧与高度比例（覆盖聊天书库、日记、番外、小剧场、书信、总结等全部阅读详情页）。',

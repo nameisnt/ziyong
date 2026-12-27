@@ -56,3 +56,46 @@ test('createDebouncedPersist coalesces rapid mutations and flushes synchronously
 
   ctrl.dispose();
 });
+
+test('all deep-watched settings stores and preview drafts coalesce writes via createDebouncedPersist', async () => {
+  const storePaths = [
+    'src/store/settings.ts',
+    'src/store/prompts.ts',
+    'src/store/bagu.ts',
+    'src/store/reader.ts',
+    'src/store/mvuModifier.ts',
+    'src/apps/card-writer/store.ts',
+    'src/apps/chat-insert/store.ts',
+    'src/apps/content-converter/store.ts',
+    'src/apps/entry-library/store.ts',
+    'src/apps/worldbook-link/store.ts',
+    'src/apps/regex-display/store.ts',
+    'src/apps/status-display/store.ts',
+    'src/apps/preset-link/store.ts',
+    'src/util/previewDrafts.ts',
+  ];
+
+  for (const relativePath of storePaths) {
+    const source = await readFile(new URL(`../../${relativePath}`, import.meta.url), 'utf8');
+    assert.match(source, /createDebouncedPersist\(/u, `${relativePath} should use createDebouncedPersist`);
+    assert.match(source, /\.schedule\(\)/u, `${relativePath} should schedule debounced persist`);
+  }
+});
+
+test('global DOM observers and viewport listeners avoid permanent subtree/layout jank', async () => {
+  const [appSource, launcherSource, selectOverlaySource, floatingBallSource] = await Promise.all([
+    readFile(new URL('../../src/App.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/core/nativeLauncher.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/components/SearchableSelectOverlay.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/components/FloatingBall.vue', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(appSource, /observeMenuContainer\(menu, false\)/u);
+  assert.match(appSource, /scheduleTeleportTargetSync/u);
+  assert.match(launcherSource, /launcher\.style\.display === 'none'/u);
+  assert.match(launcherSource, /window\.requestAnimationFrame\(applyPosition\)/u);
+  assert.match(launcherSource, /addEventListener\('scroll', syncPosition, \{ passive: true \}\)/u);
+  assert.match(selectOverlaySource, /addEventListener\('scroll', requestPositionUpdate, \{ capture: true, passive: true \}\)/u);
+  assert.match(floatingBallSource, /\.pc-float-ball\.is-snapping\s*\{/u);
+  assert.match(floatingBallSource, /will-change:\s*transform,\s*opacity/u);
+});
