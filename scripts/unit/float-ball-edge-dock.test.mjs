@@ -115,3 +115,109 @@ test('floatBallEdgeDockMode is wired through settings schema, interface panel, a
   assert.match(ball, /\.pc-float-ball-root\s*\{[^}]*overflow:\s*hidden/u);
   assert.match(ball, /\.pc-float-ball\s*\{[^}]*position:\s*absolute/u);
 });
+
+test('reader tool positioning skips zero-size hidden containers and persists edge-dock vs free ratios', async () => {
+  const { clampReaderToolDragPosition, resolveReaderToolPosition } = await loadFloatBallEdgeDockModule();
+
+  // Hidden / unmounted container must never collapse tool position to (6, 6)
+  assert.equal(
+    resolveReaderToolPosition({
+      containerWidth: 0,
+      containerHeight: 0,
+      toolWidth: 36,
+      toolHeight: 36,
+      side: 'right',
+      xRatio: null,
+      yRatio: 0.7,
+      edgeDockActive: true,
+    }),
+    null,
+  );
+  assert.equal(
+    clampReaderToolDragPosition({
+      x: 100,
+      y: 200,
+      containerWidth: 0,
+      containerHeight: 600,
+      toolWidth: 36,
+      toolHeight: 36,
+      edgeDockActive: true,
+      snapToEdge: true,
+    }),
+    null,
+  );
+
+  // Edge-dock restores right/left flush edge and proportional Y
+  assert.deepEqual(
+    resolveReaderToolPosition({
+      containerWidth: 390,
+      containerHeight: 700,
+      toolWidth: 36,
+      toolHeight: 36,
+      side: 'right',
+      xRatio: null,
+      yRatio: 0.5,
+      edgeDockActive: true,
+    }),
+    { x: 354, y: 332, side: 'right' },
+  );
+  assert.deepEqual(
+    resolveReaderToolPosition({
+      containerWidth: 390,
+      containerHeight: 700,
+      toolWidth: 36,
+      toolHeight: 36,
+      side: 'left',
+      xRatio: 0,
+      yRatio: 0.75,
+      edgeDockActive: true,
+    }),
+    { x: 0, y: 495, side: 'left' },
+  );
+
+  // Dragging to the left half snaps to left edge and produces persisted ratios
+  const snapped = clampReaderToolDragPosition({
+    x: 90,
+    y: 500,
+    containerWidth: 390,
+    containerHeight: 700,
+    toolWidth: 36,
+    toolHeight: 36,
+    edgeDockActive: true,
+    snapToEdge: true,
+  });
+  assert.equal(snapped.x, 0);
+  assert.equal(snapped.side, 'left');
+  assert.equal(snapped.xRatio, 0);
+  assert.ok(snapped.yRatio > 0.7 && snapped.yRatio < 0.8);
+
+  // Free desktop mode preserves custom xRatio and yRatio with safety margin
+  const freeRestored = resolveReaderToolPosition({
+    containerWidth: 500,
+    containerHeight: 800,
+    toolWidth: 36,
+    toolHeight: 36,
+    side: 'right',
+    xRatio: 0.8,
+    yRatio: 0.25,
+    edgeDockActive: false,
+  });
+  assert.deepEqual(freeRestored, { x: 368, y: 194, side: 'right' });
+});
+
+test('ReaderDetailShell shares floatBallEdgeDockMode, persists global tool position, and tucks only the trigger', async () => {
+  const [schema, store, shell] = await Promise.all([
+    readSource('src/type/settings.ts'),
+    readSource('src/store/settings.ts'),
+    readSource('src/components/ReaderDetailShell.vue'),
+  ]);
+
+  assert.match(schema, /readerToolSide:\s*z\.enum\(\['left', 'right'\]\)\.default\('right'\)/u);
+  assert.match(schema, /readerToolYRatio:\s*z\.number\(\)\.min\(0\)\.max\(1\)\.nullable\(\)\.default\(null\)/u);
+  assert.match(store, /function setReaderToolPosition\(/u);
+  assert.match(shell, /shouldFloatBallEdgeDock\(settingsStore\.settings\.floatBallEdgeDockMode/u);
+  assert.match(shell, /settingsStore\.setReaderToolPosition\(/u);
+  assert.match(shell, /shell\.clientWidth <= 0 \|\| shell\.clientHeight <= 0/u);
+  assert.match(shell, /\.pc-reader-tool\.is-edge-tucked\.dock-right \.pc-reader-tool-trigger/u);
+  assert.match(shell, /\.pc-reader-tool\.is-edge-tucked\.dock-left \.pc-reader-tool-trigger/u);
+});

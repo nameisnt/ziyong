@@ -789,6 +789,18 @@ export const useSettingsStore = defineStore('settings', () => {
     settings.value.floatBallY = null;
   }
 
+  function setReaderToolPosition(side: 'left' | 'right', xRatio: number, yRatio: number) {
+    settings.value.readerToolSide = side;
+    settings.value.readerToolXRatio = Math.min(1, Math.max(0, Math.round(xRatio * 1000) / 1000));
+    settings.value.readerToolYRatio = Math.min(1, Math.max(0, Math.round(yRatio * 1000) / 1000));
+  }
+
+  function resetReaderToolPosition() {
+    settings.value.readerToolSide = 'right';
+    settings.value.readerToolXRatio = null;
+    settings.value.readerToolYRatio = null;
+  }
+
   function setPhoneWindowPosition(x: number, y: number) {
     settings.value.phoneWindowX = Math.round(x);
     settings.value.phoneWindowY = Math.round(y);
@@ -832,6 +844,7 @@ export const useSettingsStore = defineStore('settings', () => {
     rehydrateFromSettings,
     resetFontFamily,
     resetFloatBallPosition,
+    resetReaderToolPosition,
     resetPhoneWindowPosition,
     resetGenerationDefaults,
     resetHomeLayout,
@@ -850,6 +863,7 @@ export const useSettingsStore = defineStore('settings', () => {
     selectCustomFont,
     selectCustomFontAsset,
     setFloatBallPosition,
+    setReaderToolPosition,
     setFontFamily,
     setHomeColumns,
     setHomeRows,

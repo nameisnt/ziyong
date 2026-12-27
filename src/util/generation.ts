@@ -12,6 +12,12 @@ import {
   type XmlParseResult,
 } from '@/type/generation';
 import { parseTaggedOutputCandidates } from '@/util/parseCandidates';
+import {
+  createForumAuthorPairResolver,
+  formatXmlTagRepairWarnings,
+  repairXmlTags,
+  type XmlTagRepairOptions,
+} from '@/util/xmlTagRepair';
 import { parsePrettified } from '@/util/zod';
 
 function normalizeSegment(value?: string) {
@@ -40,13 +46,48 @@ function normalizeLooseXmlFlags(raw: string) {
   return raw.replace(/<[^>]*>/gu, tag => tag.replace(/(\s)is_op(?=[\s/>])/gu, '$1is_op="true"'));
 }
 
-function parseXmlDocument(raw: string) {
+const SIMPLE_XML_REPAIR_OPTIONS: XmlTagRepairOptions = {
+  knownTags: ['result', 'title', 'content'],
+  leafTags: ['title', 'content'],
+};
+const THEATER_XML_REPAIR_OPTIONS: XmlTagRepairOptions = {
+  knownTags: ['result', 'title', 'content'],
+  leafTags: ['title', 'content'],
+  preserveInnerMarkupTags: ['content'],
+};
+const CONTENT_XML_REPAIR_OPTIONS: XmlTagRepairOptions = {
+  knownTags: ['result', 'content'],
+  leafTags: ['content'],
+};
+const FORUM_XML_REPAIR_OPTIONS: XmlTagRepairOptions = {
+  knownTags: ['result', 'board', 'title', 'author', 'op_author', 'is_op', 'replies', 'reply', 'content'],
+  leafTags: ['board', 'title', 'author', 'op_author', 'is_op', 'content'],
+};
+const FORUM_REPLIES_XML_REPAIR_OPTIONS: XmlTagRepairOptions = {
+  knownTags: ['result', 'replies', 'reply', 'author', 'op_author', 'is_op', 'content'],
+  leafTags: ['author', 'op_author', 'is_op', 'content'],
+};
+
+function parseXmlDocument(raw: string, repairOptions?: XmlTagRepairOptions): { document: Document | null; warnings: string[] } {
   const parser = new DOMParser();
-  const document = parser.parseFromString(normalizeLooseXmlFlags(raw), 'application/xml');
-  if (document.querySelector('parsererror')) {
-    return null;
+  const strictDoc = parser.parseFromString(normalizeLooseXmlFlags(raw), 'application/xml');
+  if (!strictDoc.querySelector('parsererror')) {
+    return { document: strictDoc, warnings: [] };
   }
-  return document;
+
+  const normalized = normalizeLooseXmlFlags(raw);
+  const repairedResult = repairXmlTags(normalized, repairOptions);
+  if (repairedResult.repaired !== normalized) {
+    const repairedDoc = parser.parseFromString(repairedResult.repaired, 'application/xml');
+    if (!repairedDoc.querySelector('parsererror')) {
+      return {
+        document: repairedDoc,
+        warnings: formatXmlTagRepairWarnings(repairedResult.fixes),
+      };
+    }
+  }
+
+  return { document: null, warnings: [] };
 }
 
 function getDirectChildText(parent: Element, tagName: string) {
@@ -132,7 +173,10 @@ function parseSimpleXmlCandidate(
     };
   }
 
-  const document = parseXmlDocument(resultBlock);
+  const { document, warnings: repairWarnings } = parseXmlDocument(
+    resultBlock,
+    options?.preserveContentMarkup ? THEATER_XML_REPAIR_OPTIONS : SIMPLE_XML_REPAIR_OPTIONS,
+  );
   if (!document) {
     return {
       ok: false,
@@ -162,7 +206,7 @@ function parseSimpleXmlCandidate(
   return {
     ok: true,
     raw,
-    warnings: createWarnings(raw),
+    warnings: [...createWarnings(raw), ...repairWarnings],
     data: parsePrettified(SimpleXmlResultSchema, {
       title,
       content,
@@ -198,7 +242,7 @@ function parseTheaterXmlCandidate(raw: string): XmlParseResult<SimpleXmlResult> 
     };
   }
 
-  const document = parseXmlDocument(resultBlock);
+  const { document, warnings: repairWarnings } = parseXmlDocument(resultBlock, THEATER_XML_REPAIR_OPTIONS);
   if (document) {
     const root = document.documentElement;
     const title = getDirectChildText(root, 'title');
@@ -219,7 +263,7 @@ function parseTheaterXmlCandidate(raw: string): XmlParseResult<SimpleXmlResult> 
     return {
       ok: true,
       raw,
-      warnings: createWarnings(raw),
+      warnings: [...createWarnings(raw), ...repairWarnings],
       data: parsePrettified(SimpleXmlResultSchema, {
         title,
         content,
@@ -265,7 +309,10 @@ function parseContentXmlCandidate(
     };
   }
 
-  const document = parseXmlDocument(resultBlock);
+  const { document, warnings: repairWarnings } = parseXmlDocument(
+    resultBlock,
+    options?.preserveContentMarkup ? { ...CONTENT_XML_REPAIR_OPTIONS, preserveInnerMarkupTags: ['content'] } : CONTENT_XML_REPAIR_OPTIONS,
+  );
   if (!document) {
     return {
       ok: false,
@@ -290,7 +337,7 @@ function parseContentXmlCandidate(
   return {
     ok: true,
     raw,
-    warnings: createWarnings(raw),
+    warnings: [...createWarnings(raw), ...repairWarnings],
     data: parsePrettified(ContentXmlResultSchema, {
       content,
     }),
@@ -320,6 +367,14 @@ function readForumReplyElement(reply: Element) {
   };
 }
 
+function extractThreadOpAuthorFromBlock(resultBlock: string) {
+  const beforeReplies = resultBlock.split(/<(?:replies|reply)(?:\s|>)/iu)[0] || resultBlock;
+  const strictMatch = beforeReplies.match(/<(?:author|op_author)(?:\s[^>]*)?>([\s\S]*?)<\/(?:author|op_author)\s*>/iu);
+  if (strictMatch?.[1]?.trim()) return strictMatch[1].trim();
+  const looseMatch = beforeReplies.match(/<(?:author|op_author)(?:\s[^>]*)?>([^<]+)<\//iu);
+  return looseMatch?.[1]?.trim() || '';
+}
+
 function parseForumXmlCandidate(raw: string): XmlParseResult<ForumXmlResult> {
   const resultBlock = extractFirstResultBlock(raw);
   if (!resultBlock) {
@@ -330,7 +385,11 @@ function parseForumXmlCandidate(raw: string): XmlParseResult<ForumXmlResult> {
     };
   }
 
-  const document = parseXmlDocument(resultBlock);
+  const opAuthorName = extractThreadOpAuthorFromBlock(resultBlock);
+  const { document, warnings: repairWarnings } = parseXmlDocument(resultBlock, {
+    ...FORUM_XML_REPAIR_OPTIONS,
+    resolveMismatchedTagPair: createForumAuthorPairResolver(opAuthorName),
+  });
   if (!document) {
     return {
       ok: false,
@@ -375,7 +434,7 @@ function parseForumXmlCandidate(raw: string): XmlParseResult<ForumXmlResult> {
   return {
     ok: true,
     raw,
-    warnings: createWarnings(raw),
+    warnings: [...createWarnings(raw), ...repairWarnings],
     data: parsePrettified(ForumXmlResultSchema, {
       board,
       title,
@@ -390,7 +449,10 @@ export function parseForumXmlResult(raw: string): XmlParseResult<ForumXmlResult>
   return parseResultCandidates(raw, parseForumXmlCandidate);
 }
 
-function parseForumRepliesXmlCandidate(raw: string): XmlParseResult<ForumRepliesXmlResult> {
+function parseForumRepliesXmlCandidate(
+  raw: string,
+  options?: { opAuthorName?: string },
+): XmlParseResult<ForumRepliesXmlResult> {
   const resultBlock = extractFirstResultBlock(raw);
   if (!resultBlock) {
     return {
@@ -400,7 +462,10 @@ function parseForumRepliesXmlCandidate(raw: string): XmlParseResult<ForumReplies
     };
   }
 
-  const document = parseXmlDocument(resultBlock);
+  const { document, warnings: repairWarnings } = parseXmlDocument(resultBlock, {
+    ...FORUM_REPLIES_XML_REPAIR_OPTIONS,
+    resolveMismatchedTagPair: createForumAuthorPairResolver(options?.opAuthorName),
+  });
   if (!document) {
     return {
       ok: false,
@@ -434,13 +499,16 @@ function parseForumRepliesXmlCandidate(raw: string): XmlParseResult<ForumReplies
   return {
     ok: true,
     raw,
-    warnings: createWarnings(raw),
+    warnings: [...createWarnings(raw), ...repairWarnings],
     data: parsePrettified(ForumRepliesXmlResultSchema, {
       replies,
     }),
   };
 }
 
-export function parseForumRepliesXmlResult(raw: string): XmlParseResult<ForumRepliesXmlResult> {
-  return parseResultCandidates(raw, parseForumRepliesXmlCandidate);
+export function parseForumRepliesXmlResult(
+  raw: string,
+  options?: { opAuthorName?: string },
+): XmlParseResult<ForumRepliesXmlResult> {
+  return parseResultCandidates(raw, candidate => parseForumRepliesXmlCandidate(candidate, options));
 }

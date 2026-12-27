@@ -189,7 +189,9 @@ export function useForumPreviewSession(options: ForumPreviewSessionOptions) {
       options.notify.warning('原帖子已经不存在，暂时不能重新解析回复');
       return false;
     }
-    const parsed = parseForumRepliesXmlResult(rawOutput);
+    const opAuthorName =
+      thread.versions.find(version => version.id === preview.versionId)?.author || thread.author || '';
+    const parsed = parseForumRepliesXmlResult(rawOutput, { opAuthorName });
     if (!parsed.ok) {
       preview.raw = rawOutput;
       preview.warnings = parsed.warnings;

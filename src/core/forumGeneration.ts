@@ -260,9 +260,12 @@ export function createForumReplyGenerationAdapter(forumStore: {
       });
     },
     configSchema: ForumReplyGenerateConfigSchema,
-    parse(raw) {
+    parse(raw, config) {
+      const thread = forumStore.getThread(config.boardId, config.threadId);
+      const opAuthorName =
+        thread?.versions.find(version => version.id === config.versionId)?.author || thread?.author || '';
       return parseConfiguredOutput('forum.replies', raw, ForumRepliesXmlResultSchema, () =>
-        parseForumRepliesXmlResult(raw),
+        parseForumRepliesXmlResult(raw, { opAuthorName }),
       );
     },
     async save(result, context) {

@@ -100,7 +100,9 @@ export function useForumFailedDraftRepair(options: {
       toastr.warning('原帖子已经不存在，暂时不能恢复这条回复草稿');
       return;
     }
-    const parsed = parseForumRepliesXmlResult(rawOutput);
+    const opAuthorName =
+      thread.versions.find(version => version.id === versionId)?.author || thread.author || '';
+    const parsed = parseForumRepliesXmlResult(rawOutput, { opAuthorName });
     if (!parsed.ok) return updateUnparsedDraft(draft, rawOutput, parsed.warnings);
 
     const targetReplies = thread.versions.find(version => version.id === versionId)?.replies || thread.replies;

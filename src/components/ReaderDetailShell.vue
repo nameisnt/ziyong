@@ -92,7 +92,15 @@
     <div
       v-if="toolVisible"
       ref="toolEl"
-      :class="['pc-reader-tool', { dragging: toolDrag.moved }]"
+      :class="[
+        'pc-reader-tool',
+        {
+          dragging: toolDrag.moved,
+          'is-edge-tucked': toolEdgeTucked && toolEdgeDockActive && !toolDrag.moved && !toolMenuOpen,
+          'dock-left': toolDockSide === 'left',
+          'dock-right': toolDockSide === 'right',
+        },
+      ]"
       :style="toolPositionStyle"
     >
       <button
@@ -218,8 +226,17 @@ import { getRegisteredPhoneApp } from '@/core/appRegistry';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
 import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import { usePhoneStore } from '@/store/phone';
+import { useSettingsStore } from '@/store/settings';
 import { loadChineseConverter } from '@/util/chineseConversion';
 import { applyContentCleanup } from '@/util/contentCleanupApply';
+import {
+  FLOAT_BALL_EDGE_HIDE_DELAY_MS,
+  clampReaderToolDragPosition,
+  isMobileFloatBallViewport,
+  resolveReaderToolPosition,
+  shouldFloatBallEdgeDock,
+  type FloatBallDockSide,
+} from '@/util/floatBallEdgeDock';
 import {
   buildReaderScrollKey,
   clearReaderScrollPosition,
@@ -332,6 +349,7 @@ const emit = defineEmits<{
 
 const regexDisplay = useRegexDisplayStore();
 const phone = usePhoneStore();
+const settingsStore = useSettingsStore();
 const slots = useSlots();
 const contextBarVisible = computed(() =>
   Boolean(
@@ -477,13 +495,23 @@ const toolMenuOpen = ref(false);
 const shellEl = ref<HTMLElement | null>(null);
 const toolEl = ref<HTMLElement | null>(null);
 const toolPosition = reactive({ x: -1, y: -1 });
+const toolPositioned = ref(false);
+const toolDockSide = ref<FloatBallDockSide>(settingsStore.settings.readerToolSide);
+const toolIsMobileViewport = ref(isMobileFloatBallViewport());
+const toolEdgeTucked = ref(false);
 const toolDrag = reactive({ moved: false, offsetX: 0, offsetY: 0, pointerId: -1, startX: 0, startY: 0 });
 let suppressToolClick = false;
+let toolEdgeHideTimer: number | null = null;
+const toolEdgeDockActive = computed(() =>
+  shouldFloatBallEdgeDock(settingsStore.settings.floatBallEdgeDockMode, toolIsMobileViewport.value),
+);
 const toolPositionStyle = computed(() => ({
   left: `${Math.max(0, toolPosition.x)}px`,
   top: `${Math.max(0, toolPosition.y)}px`,
+  visibility: toolPositioned.value ? ('visible' as const) : ('hidden' as const),
 }));
 const toolOpenLeft = computed(() => {
+  if (toolEdgeDockActive.value) return toolDockSide.value === 'right';
   const shellWidth = toolEl.value?.parentElement?.clientWidth ?? 0;
   return shellWidth > 0 && toolPosition.x > shellWidth / 2;
 });
@@ -604,31 +632,94 @@ async function scrollContentToTop() {
   if (scroller) scroller.scrollTop = 0;
 }
 
-function clampToolPosition(x = toolPosition.x, y = toolPosition.y) {
-  const shell = shellEl.value;
-  const tool = toolEl.value;
-  if (!shell) return;
-  const width = tool?.offsetWidth || 40;
-  const height = tool?.offsetHeight || 40;
-  toolPosition.x = Math.min(Math.max(6, x), Math.max(6, shell.clientWidth - width - 6));
-  toolPosition.y = Math.min(Math.max(6, y), Math.max(6, shell.clientHeight - height - 6));
+function clearToolEdgeHideTimer() {
+  if (toolEdgeHideTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(toolEdgeHideTimer);
+  }
+  toolEdgeHideTimer = null;
 }
 
-function initializeToolPosition() {
-  const shell = shellEl.value;
-  const tool = toolEl.value;
-  if (!shell || !tool) return;
-  if (toolPosition.x < 0 || toolPosition.y < 0) {
-    toolPosition.x = shell.clientWidth - tool.offsetWidth - 10;
-    toolPosition.y = Math.round((shell.clientHeight - tool.offsetHeight) * 0.46);
+function scheduleToolEdgeTuck() {
+  clearToolEdgeHideTimer();
+  if (typeof window === 'undefined') return;
+  if (!toolEdgeDockActive.value || !toolVisible.value || toolDrag.moved || toolMenuOpen.value) {
+    toolEdgeTucked.value = false;
+    return;
   }
-  clampToolPosition();
+  toolEdgeHideTimer = window.setTimeout(() => {
+    toolEdgeHideTimer = null;
+    if (
+      toolEdgeDockActive.value &&
+      toolVisible.value &&
+      !toolDrag.moved &&
+      !toolMenuOpen.value &&
+      toolDrag.pointerId === -1
+    ) {
+      toolEdgeTucked.value = true;
+    }
+  }, FLOAT_BALL_EDGE_HIDE_DELAY_MS);
+}
+
+function syncToolPositionFromSettings() {
+  const shell = shellEl.value;
+  if (!shell || shell.clientWidth <= 0 || shell.clientHeight <= 0) return;
+  toolIsMobileViewport.value = isMobileFloatBallViewport();
+  const tool = toolEl.value;
+  const toolWidth = tool?.offsetWidth || 36;
+  const toolHeight = tool?.offsetHeight || 36;
+  const resolved = resolveReaderToolPosition({
+    containerWidth: shell.clientWidth,
+    containerHeight: shell.clientHeight,
+    toolWidth,
+    toolHeight,
+    side: settingsStore.settings.readerToolSide,
+    xRatio: settingsStore.settings.readerToolXRatio,
+    yRatio: settingsStore.settings.readerToolYRatio,
+    edgeDockActive: toolEdgeDockActive.value,
+  });
+  if (!resolved) return;
+  toolPosition.x = resolved.x;
+  toolPosition.y = resolved.y;
+  toolDockSide.value = resolved.side;
+  toolPositioned.value = true;
+  if (!toolEdgeDockActive.value || toolMenuOpen.value) {
+    clearToolEdgeHideTimer();
+    toolEdgeTucked.value = false;
+  } else if (!toolEdgeTucked.value) {
+    scheduleToolEdgeTuck();
+  }
+}
+
+function applyToolDragPosition(nextX: number, nextY: number, snapToEdge = false) {
+  const shell = shellEl.value;
+  if (!shell || shell.clientWidth <= 0 || shell.clientHeight <= 0) return null;
+  const tool = toolEl.value;
+  const toolWidth = tool?.offsetWidth || 36;
+  const toolHeight = tool?.offsetHeight || 36;
+  const clamped = clampReaderToolDragPosition({
+    x: nextX,
+    y: nextY,
+    containerWidth: shell.clientWidth,
+    containerHeight: shell.clientHeight,
+    toolWidth,
+    toolHeight,
+    edgeDockActive: toolEdgeDockActive.value,
+    snapToEdge,
+  });
+  if (!clamped) return null;
+  toolPosition.x = clamped.x;
+  toolPosition.y = clamped.y;
+  toolDockSide.value = clamped.side;
+  toolPositioned.value = true;
+  return clamped;
 }
 
 function startToolDrag(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0) return;
   const shell = shellEl.value;
-  if (!shell) return;
+  if (!shell || shell.clientWidth <= 0 || shell.clientHeight <= 0) return;
+  clearToolEdgeHideTimer();
+  toolEdgeTucked.value = false;
   const rect = shell.getBoundingClientRect();
   toolDrag.pointerId = event.pointerId;
   toolDrag.startX = event.clientX;
@@ -644,11 +735,13 @@ function moveToolDrag(event: PointerEvent) {
   if (!toolDrag.moved && Math.hypot(event.clientX - toolDrag.startX, event.clientY - toolDrag.startY) > 6) {
     toolDrag.moved = true;
     toolMenuOpen.value = false;
+    clearToolEdgeHideTimer();
+    toolEdgeTucked.value = false;
   }
   if (!toolDrag.moved) return;
   const rect = shellEl.value?.getBoundingClientRect();
   if (!rect) return;
-  clampToolPosition(event.clientX - rect.left - toolDrag.offsetX, event.clientY - rect.top - toolDrag.offsetY);
+  applyToolDragPosition(event.clientX - rect.left - toolDrag.offsetX, event.clientY - rect.top - toolDrag.offsetY, false);
 }
 
 function finishToolDrag(event?: PointerEvent) {
@@ -658,11 +751,16 @@ function finishToolDrag(event?: PointerEvent) {
   toolDrag.pointerId = -1;
   toolDrag.moved = false;
   if (moved) {
+    const snapped = applyToolDragPosition(toolPosition.x, toolPosition.y, toolEdgeDockActive.value);
+    if (snapped) {
+      settingsStore.setReaderToolPosition(snapped.side, snapped.xRatio, snapped.yRatio);
+    }
     suppressToolClick = true;
     window.setTimeout(() => {
       suppressToolClick = false;
     });
   }
+  scheduleToolEdgeTuck();
 }
 
 function toggleToolMenu() {
@@ -672,6 +770,27 @@ function toggleToolMenu() {
   }
   toolMenuOpen.value = !toolMenuOpen.value;
 }
+
+watch(toolMenuOpen, open => {
+  if (open) {
+    clearToolEdgeHideTimer();
+    toolEdgeTucked.value = false;
+  } else {
+    scheduleToolEdgeTuck();
+  }
+});
+
+watch(
+  () => [
+    settingsStore.settings.floatBallEdgeDockMode,
+    settingsStore.settings.readerToolSide,
+    settingsStore.settings.readerToolXRatio,
+    settingsStore.settings.readerToolYRatio,
+  ],
+  () => {
+    if (!toolDrag.moved) syncToolPositionFromSettings();
+  },
+);
 
 function runToolAction(event: 'bagu' | 'branch' | 'edit' | 'favorite') {
   switch (event) {
@@ -715,24 +834,34 @@ async function toggleSimplified() {
 }
 
 let toolResizeObserver: ResizeObserver | null = null;
+function handleViewportResize() {
+  if (!toolDrag.moved) syncToolPositionFromSettings();
+}
 onMounted(() => {
   nextTick(() => {
-    initializeToolPosition();
+    syncToolPositionFromSettings();
     void restoreOrResetReaderScroll();
   });
   if (typeof ResizeObserver === 'function' && shellEl.value) {
-    toolResizeObserver = new ResizeObserver(() => clampToolPosition());
+    toolResizeObserver = new ResizeObserver(() => {
+      if (!toolDrag.moved) syncToolPositionFromSettings();
+    });
     toolResizeObserver.observe(shellEl.value);
   }
+  window.addEventListener('resize', handleViewportResize);
+  window.addEventListener('orientationchange', handleViewportResize);
 });
 
 onBeforeUnmount(() => {
+  clearToolEdgeHideTimer();
   flushCurrentScrollPosition();
   if (activeScrollEl) {
     activeScrollEl.removeEventListener('scroll', handleReaderScroll);
     activeScrollEl = null;
   }
   toolResizeObserver?.disconnect();
+  window.removeEventListener('resize', handleViewportResize);
+  window.removeEventListener('orientationchange', handleViewportResize);
 });
 
 defineExpose({ hideFooter, toggleFooter });
@@ -864,12 +993,19 @@ defineExpose({ hideFooter, toggleFooter });
   z-index: 7;
   width: 36px;
   height: 36px;
+  transition:
+    left 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pc-reader-tool.dragging {
+  transition: none;
 }
 
 .pc-reader-tool-trigger {
-  width: 28px;
-  height: 28px;
-  margin: 4px;
+  width: 32px;
+  height: 32px;
+  margin: 2px;
   border: 1px solid var(--pc-theme-accent);
   background: var(--pc-form-control-popup-bg);
   color: var(--pc-form-control-text);
@@ -878,17 +1014,43 @@ defineExpose({ hideFooter, toggleFooter });
     0 7px 20px color-mix(in srgb, var(--pc-text) 26%, transparent 74%);
   touch-action: none;
   font-size: 13px;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease;
+}
+
+.pc-reader-tool.is-edge-tucked.dock-right .pc-reader-tool-trigger {
+  transform: translateX(46%);
+  opacity: 0.62;
+}
+
+.pc-reader-tool.is-edge-tucked.dock-left .pc-reader-tool-trigger {
+  transform: translateX(-46%);
+  opacity: 0.62;
+}
+
+.pc-reader-tool.is-edge-tucked.dock-right .pc-reader-tool-trigger:hover,
+.pc-reader-tool.is-edge-tucked.dock-right .pc-reader-tool-trigger:focus-visible {
+  transform: translateX(12%);
+  opacity: 0.92;
+}
+
+.pc-reader-tool.is-edge-tucked.dock-left .pc-reader-tool-trigger:hover,
+.pc-reader-tool.is-edge-tucked.dock-left .pc-reader-tool-trigger:focus-visible {
+  transform: translateX(-12%);
+  opacity: 0.92;
 }
 
 .pc-reader-tool.dragging .pc-reader-tool-trigger {
   cursor: grabbing;
   opacity: 0.82;
+  transition: none;
 }
 
 .pc-reader-tool-menu {
   position: absolute;
   top: calc(100% + 7px);
-  left: 0;
+  left: 6px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
@@ -904,7 +1066,7 @@ defineExpose({ hideFooter, toggleFooter });
 }
 
 .pc-reader-tool-menu.open-left {
-  right: 0;
+  right: 6px;
   left: auto;
 }
 

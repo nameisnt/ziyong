@@ -14,6 +14,7 @@ import {
   selectBestParsedCandidate,
   stripOutputCodeFence,
 } from '@/util/parseCandidates';
+import { formatXmlTagRepairWarnings, repairXmlTags } from '@/util/xmlTagRepair';
 import type { ZodType } from 'zod';
 
 type DeclarativeParseResult =
@@ -247,6 +248,33 @@ function getOutputCandidates(raw: string, config: PhoneOutputParserDefinition) {
     : extractTaggedOutputCandidates(raw, rootName);
 }
 
+function collectDeclarativeXmlTagHints(config: PhoneOutputParserDefinition) {
+  const knownTags = new Set<string>();
+  const leafTags = new Set<string>();
+  const preserveInnerMarkupTags = new Set<string>();
+  if (config.rootPath?.trim()) knownTags.add(config.rootPath.trim());
+
+  const walk = (fields: PhoneOutputParserField[]) => {
+    fields.forEach(field => {
+      const segments = field.defaultPath
+        .split('/')
+        .map(item => item.trim())
+        .filter(item => item && item !== '#text' && !item.startsWith('@'));
+      segments.forEach(segment => knownTags.add(segment));
+      const tail = segments.at(-1);
+      if (field.kind === 'object-list') {
+        walk(field.children ?? []);
+      } else if (tail) {
+        leafTags.add(tail);
+        if (field.extraction === 'markup') preserveInnerMarkupTags.add(tail);
+      }
+    });
+  };
+  walk(config.fields);
+
+  return { knownTags, leafTags, preserveInnerMarkupTags };
+}
+
 function parseSingleOutputWithConfig(raw: string, config: PhoneOutputParserDefinition): DeclarativeParseResult {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -263,14 +291,24 @@ function parseSingleOutputWithConfig(raw: string, config: PhoneOutputParserDefin
       const parser = new DOMParser();
       const document = parser.parseFromString(rootBlock, 'application/xml');
       if (document.querySelector('parsererror')) {
-        const htmlDocument = parser.parseFromString(rootBlock, 'text/html');
-        const rootTag = (config.rootPath || 'result').toLowerCase();
-        const root = Array.from(htmlDocument.body.querySelectorAll('*')).find(
-          item => item.tagName.toLowerCase() === rootTag,
-        );
-        if (!root) return { ok: false, warnings: ['XML 标签未正确闭合或嵌套，无法识别根节点'] };
-        warnings.push('XML 标签未完全闭合或嵌套不规范，已按标签边界兼容解析');
-        data = parseXmlFields(root, config.fields, errors, warnings);
+        const repairedResult = repairXmlTags(rootBlock, collectDeclarativeXmlTagHints(config));
+        const repairedDocument =
+          repairedResult.repaired !== rootBlock
+            ? parser.parseFromString(repairedResult.repaired, 'application/xml')
+            : null;
+        if (repairedDocument && !repairedDocument.querySelector('parsererror')) {
+          warnings.push(...formatXmlTagRepairWarnings(repairedResult.fixes));
+          data = parseXmlFields(repairedDocument.documentElement, config.fields, errors, warnings);
+        } else {
+          const htmlDocument = parser.parseFromString(rootBlock, 'text/html');
+          const rootTag = (config.rootPath || 'result').toLowerCase();
+          const root = Array.from(htmlDocument.body.querySelectorAll('*')).find(
+            item => item.tagName.toLowerCase() === rootTag,
+          );
+          if (!root) return { ok: false, warnings: ['XML 标签未正确闭合或嵌套，无法识别根节点'] };
+          warnings.push('XML 标签未完全闭合或嵌套不规范，已按标签边界兼容解析');
+          data = parseXmlFields(root, config.fields, errors, warnings);
+        }
       } else {
         data = parseXmlFields(document.documentElement, config.fields, errors, warnings);
       }

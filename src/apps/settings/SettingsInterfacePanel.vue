@@ -93,7 +93,7 @@
           <div class="pc-setting-row">
             <strong>
               贴边半隐藏
-              <InfoHint text="松手后自动吸附到左/右边缘并半藏，减少遮挡正文；点露出的半圆仍可直接打开，按住拖动可调整位置。" />
+              <InfoHint text="松手后自动吸附到左/右边缘并半藏，减少遮挡正文（同时作用于桌面悬浮球与阅读工具按钮）；点露出的半圆仍可直接打开，按住拖动可调整位置。" />
             </strong>
             <select
               v-model="settings.floatBallEdgeDockMode"
