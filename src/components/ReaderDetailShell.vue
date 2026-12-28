@@ -45,6 +45,36 @@
             <slot name="meta"></slot>
             <span v-if="sourceLabel" class="pc-reader-source-label">{{ sourceLabel }}</span>
           </header>
+          <details v-if="resolvedReferences.length" class="pc-reader-references" @click.stop>
+            <summary class="pc-reader-references-summary">
+              <i class="fa-solid fa-link"></i>
+              <span>{{ `引用了 ${resolvedReferences.length} 篇` }}</span>
+              <i class="fa-solid fa-chevron-down pc-reader-references-caret"></i>
+            </summary>
+            <div class="pc-reader-references-list">
+              <template v-for="item in resolvedReferences" :key="item.id">
+                <button
+                  v-if="item.navigable"
+                  class="pc-reader-reference-item"
+                  type="button"
+                  @click.stop="openDetailReference(item)"
+                >
+                  <span class="pc-reader-reference-copy">
+                    <strong>{{ item.title }}</strong>
+                    <small v-if="item.sourceLabel">{{ item.sourceLabel }}</small>
+                  </span>
+                  <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                </button>
+                <div v-else class="pc-reader-reference-item unavailable">
+                  <span class="pc-reader-reference-copy">
+                    <strong>{{ item.title }}</strong>
+                    <small v-if="item.sourceLabel">{{ item.sourceLabel }}</small>
+                  </span>
+                  <span class="pc-reader-reference-status">{{ item.unavailable ? '已删除' : '不可跳转' }}</span>
+                </div>
+              </template>
+            </div>
+          </details>
           <slot name="before-content"></slot>
           <slot name="content" :display-content="displayContent"></slot>
           <slot name="after-content"></slot>
@@ -63,6 +93,36 @@
           <span v-if="sourceLabel" class="pc-reader-source-label">{{ sourceLabel }}</span>
         </template>
         <template #before>
+          <details v-if="resolvedReferences.length" class="pc-reader-references" @click.stop>
+            <summary class="pc-reader-references-summary">
+              <i class="fa-solid fa-link"></i>
+              <span>{{ `引用了 ${resolvedReferences.length} 篇` }}</span>
+              <i class="fa-solid fa-chevron-down pc-reader-references-caret"></i>
+            </summary>
+            <div class="pc-reader-references-list">
+              <template v-for="item in resolvedReferences" :key="item.id">
+                <button
+                  v-if="item.navigable"
+                  class="pc-reader-reference-item"
+                  type="button"
+                  @click.stop="openDetailReference(item)"
+                >
+                  <span class="pc-reader-reference-copy">
+                    <strong>{{ item.title }}</strong>
+                    <small v-if="item.sourceLabel">{{ item.sourceLabel }}</small>
+                  </span>
+                  <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                </button>
+                <div v-else class="pc-reader-reference-item unavailable">
+                  <span class="pc-reader-reference-copy">
+                    <strong>{{ item.title }}</strong>
+                    <small v-if="item.sourceLabel">{{ item.sourceLabel }}</small>
+                  </span>
+                  <span class="pc-reader-reference-status">{{ item.unavailable ? '已删除' : '不可跳转' }}</span>
+                </div>
+              </template>
+            </div>
+          </details>
           <slot name="before-content"></slot>
         </template>
         <template #after>
@@ -226,10 +286,12 @@ import VersionManagerModal, { type VersionManagerItem } from '@/components/Versi
 import { getRegisteredPhoneApp } from '@/core/appRegistry';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
 import type { ContentCleanupSnapshot } from '@/type/contentVersion';
+import type { GenerationReplaySnapshot } from '@/type/generation';
 import { usePhoneStore } from '@/store/phone';
 import { useSettingsStore } from '@/store/settings';
 import { loadChineseConverter } from '@/util/chineseConversion';
 import { applyContentCleanup } from '@/util/contentCleanupApply';
+import { openDetailReference, resolveDetailReferenceEntries } from '@/util/referenceNavigation';
 import {
   FLOAT_BALL_EDGE_HIDE_DELAY_MS,
   clampReaderToolDragPosition,
@@ -284,6 +346,7 @@ const props = withDefaults(
     previousLabel?: string;
     reasoning?: string;
     reasoningEditable?: boolean;
+    references?: GenerationReplaySnapshot['references'];
     simplifyEnabled?: boolean;
     sourceLabel?: string;
     title: string;
@@ -326,6 +389,7 @@ const props = withDefaults(
     previousLabel: '上一章',
     reasoning: '',
     reasoningEditable: false,
+    references: () => [],
     simplifyEnabled: true,
     sourceLabel: '',
     updatedAt: '',
@@ -353,6 +417,7 @@ const regexDisplay = useRegexDisplayStore();
 const phone = usePhoneStore();
 const settingsStore = useSettingsStore();
 const slots = useSlots();
+const resolvedReferences = computed(() => resolveDetailReferenceEntries(props.references));
 const contextBarVisible = computed(() =>
   Boolean(
     props.contextLabel ||
@@ -1183,5 +1248,108 @@ defineExpose({ hideFooter, toggleFooter });
   flex: 0 0 16px;
   width: 16px;
   text-align: center;
+}
+
+.pc-reader-references {
+  margin: 0 0 12px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-control-radius);
+  background: color-mix(in srgb, var(--pc-surface-strong) 78%, transparent 22%);
+}
+
+.pc-reader-references-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  color: var(--pc-muted);
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+  user-select: none;
+}
+
+.pc-reader-references-summary::-webkit-details-marker {
+  display: none;
+}
+
+.pc-reader-references-caret {
+  margin-left: auto;
+  font-size: 11px;
+  transition: transform 0.16s ease;
+}
+
+.pc-reader-references[open] .pc-reader-references-caret {
+  transform: rotate(180deg);
+}
+
+.pc-reader-references-list {
+  display: grid;
+  gap: 4px;
+  padding: 0 8px 8px;
+  border-top: 1px solid var(--pc-border);
+  padding-top: 6px;
+}
+
+.pc-reader-reference-item {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--pc-control-radius) - 2px);
+  background: transparent;
+  color: var(--pc-text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pc-reader-reference-item:hover:not(.unavailable) {
+  border-color: var(--pc-border);
+  background: var(--pc-surface-strong);
+}
+
+.pc-reader-reference-item.unavailable {
+  cursor: default;
+  opacity: 0.68;
+}
+
+.pc-reader-reference-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.pc-reader-reference-copy strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pc-reader-reference-copy small {
+  overflow: hidden;
+  color: var(--pc-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pc-reader-reference-item > i {
+  flex: 0 0 auto;
+  color: var(--pc-muted);
+  font-size: 11px;
+}
+
+.pc-reader-reference-status {
+  flex: 0 0 auto;
+  color: var(--pc-muted);
+  font-size: 11px;
 }
 </style>

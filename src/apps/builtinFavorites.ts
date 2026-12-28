@@ -10,6 +10,12 @@ import { usePromptStore } from '@/store/prompts';
 import { useReaderStore } from '@/store/reader';
 import { useSummaryStore } from '@/store/summary';
 import { resolveTheaterTypeName, useTheaterStore } from '@/store/theater';
+import {
+  formatDiaryDisplayTitle,
+  formatExtraChapterDisplayTitle,
+  formatForumDisplayTitle,
+  formatTheaterDisplayTitle,
+} from '@/util/referenceTitleBadges';
 
 function compactPreview(content: string) {
   return content.replace(/\s+/g, ' ').trim().slice(0, 96);
@@ -60,7 +66,7 @@ export function createDiaryFavoriteItems(): PhoneFavoriteItem[] {
         appId: 'diary',
         bookId: book.id,
         entryId: entry.id,
-        title: entry.kind === 'read-reaction' ? `📖 ${entry.title}` : entry.title,
+        title: formatDiaryDisplayTitle(entry),
         preview: compactPreview(entry.content),
         bookTitle: book.title,
         subtitle: readerNames || entry.perspective.name,
@@ -95,7 +101,7 @@ export function createExtrasFavoriteItems(): PhoneFavoriteItem[] {
         appId: 'extras',
         bookId: book.id,
         entryId: chapter.id,
-        title: chapter.title,
+        title: formatExtraChapterDisplayTitle(chapter),
         preview: compactPreview(chapter.content),
         bookTitle: book.title,
         subtitle: `${typeName} · 第 ${chapter.chapterNumber} 章`,
@@ -126,7 +132,7 @@ export function createForumFavoriteItems(): PhoneFavoriteItem[] {
         appId: 'forum',
         bookId: board.id,
         entryId: thread.id,
-        title: thread.title,
+        title: formatForumDisplayTitle(thread),
         preview: compactPreview(thread.content),
         bookTitle: board.name,
         subtitle: `${thread.author} · ${thread.replies.length} 条回复`,
@@ -155,7 +161,7 @@ export function createTheaterFavoriteItems(): PhoneFavoriteItem[] {
       key: `theater:${entry.id}`,
       appId: 'theater',
       entryId: entry.id,
-      title: entry.title,
+      title: formatTheaterDisplayTitle(entry),
       preview: compactPreview(entry.content),
       bookTitle: '小剧场',
       subtitle: resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name),

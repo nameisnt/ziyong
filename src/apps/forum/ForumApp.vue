@@ -7,6 +7,7 @@
       :format-board-meta="formatBoardMeta"
       :get-failed-draft-context="failedDraftContextSummary"
       :get-failed-draft-title="failedDraftTitle"
+      :loading="forum.loading"
       :preview-draft="forumPreviewDraft"
       @create-board="openCreateBoard"
       @discard-preview="discardForumPreviewDraft"
@@ -124,13 +125,18 @@
     <ForumRepliesGeneratePage
       v-else-if="route.page === 'generate-replies' && activeBoard && activeThread"
       v-model:draft="replyGenerationDraft"
+      v-model:include-origin-references="includeReplyOriginReferences"
+      v-model:origin-references="replyOriginReferences"
       v-model:references="selectedReferences"
       v-model:source-mode="generationSourceMode"
       :capture="captureForumReplyPrompt"
       :capture-reset-key="forumCaptureResetKey"
       :generation-state="replyGenerationState"
+      :has-original-thread-references="currentReplyOriginReplayReferences.length > 0"
+      :original-thread-reference-count="currentReplyOriginReplayReferences.length"
       @cancel="phone.goBack()"
       @generate="runReplyGeneration"
+      @restore-origin-references="restoreReplyOriginReferences"
       @stop="stopGeneration"
     />
 
@@ -211,7 +217,7 @@ import { useSettingsStore } from '@/store/settings';
 import type { FailedGenerationDraft } from '@/type/generation';
 import { type ForumThread, resolveForumBoardTypePrompt } from '@/type/forum';
 import { canOpenBaguScan } from '@/util/baguScanGate';
-import { resolveGenerationReplayReferences } from '@/util/generationReplay';
+import { resolveGenerationReplayReferences, resolveSavedGenerationReferences } from '@/util/generationReplay';
 import { resolveHiddenGenerationReplay } from '@/util/hiddenGenerationRecord';
 import { usePreviewDraftPersistence } from '@/util/previewDrafts';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
@@ -292,6 +298,8 @@ const generationState = reactive({
 });
 const failedDraftRawOutput = ref('');
 const selectedReferences = ref<GenerationReferenceItem[]>([]);
+const replyOriginReferences = ref<GenerationReferenceItem[]>([]);
+const includeReplyOriginReferences = ref(true);
 type ForumPreview = ForumGenerationPreview;
 
 const {
@@ -489,11 +497,22 @@ const { removeFailedDraft, reparseFailedDraft } = useForumFailedDraftRepair({
     generationState.preview = preview;
   },
 });
+const currentReplyOriginReplayReferences = computed(() => {
+  const versionReplay = viewedForumVersion.value ? resolveHiddenGenerationReplay(viewedForumVersion.value) : undefined;
+  const threadReplay = activeThread.value ? resolveHiddenGenerationReplay(activeThread.value) : undefined;
+  return versionReplay?.references ?? threadReplay?.references ?? [];
+});
 const formattedReferences = computed(() => formatGenerationReferences(selectedReferences.value));
+const formattedReplyOriginReferences = computed(() =>
+  includeReplyOriginReferences.value ? formatGenerationReferences(replyOriginReferences.value) : '',
+);
 const forumCaptureResetKey = computed(() => {
   const generation = settings.value.generation;
   const provider = settings.value.textProvider;
   const referenceKey = selectedReferences.value.map(item => `${item.id}:${item.sourcePath.join('/')}`).join('|');
+  const originReferenceKey = includeReplyOriginReferences.value
+    ? replyOriginReferences.value.map(item => `${item.id}:${item.sourcePath.join('/')}`).join('|')
+    : '';
   if (route.value.page === 'generate-replies') {
     const boardId = route.value.params?.boardId || activeBoard.value?.id || '';
     const threadId = route.value.params?.threadId || activeThread.value?.id || '';
@@ -518,6 +537,7 @@ const forumCaptureResetKey = computed(() => {
       generation.sourceMode,
       provider.mode,
       provider.activeExternalProfileId,
+      originReferenceKey,
       referenceKey,
     ]);
   }
@@ -558,6 +578,7 @@ function captureForumReplyPrompt() {
     {
       appPrompt: prompts.specialPrompts.forumReplies,
       boardId,
+      originReferences: formattedReplyOriginReferences.value,
       outputFormat: buildRepliesOutputFormat(),
       threadContext: buildReplyThreadContext(viewedForumThread.value || activeThread.value),
       threadId,
@@ -719,6 +740,10 @@ watch(
 
     if (current.page === 'generate-replies' && previous?.page !== 'preview') {
       selectedReferences.value = [];
+      replyOriginReferences.value = currentReplyOriginReplayReferences.value.length
+        ? resolveSavedGenerationReferences(currentReplyOriginReplayReferences.value)
+        : [];
+      includeReplyOriginReferences.value = replyOriginReferences.value.length > 0;
       replyGenerationDraft.rangeText = '';
       replyGenerationDraft.singleMessageId = 0;
       replyGenerationDraft.userRequirement = '';
@@ -990,6 +1015,13 @@ function updatePreviewThreadContent(content: string) {
   }
 }
 
+function restoreReplyOriginReferences() {
+  replyOriginReferences.value = currentReplyOriginReplayReferences.value.length
+    ? resolveSavedGenerationReferences(currentReplyOriginReplayReferences.value)
+    : [];
+  includeReplyOriginReferences.value = replyOriginReferences.value.length > 0;
+}
+
 const { replySession, runReplyGeneration, runThreadGeneration, stopGeneration, threadSession } =
   useForumGenerationActions({
     activeBoard,
@@ -1000,6 +1032,7 @@ const { replySession, runReplyGeneration, runThreadGeneration, stopGeneration, t
     clearPreviewDraft: clearForumPreviewDraft,
     failedDraftRawOutput,
     formattedReferences,
+    formattedReplyOriginReferences,
     generationState,
     persistPreviewDraft: persistForumPreviewDraft,
     replyGenerationDraft,

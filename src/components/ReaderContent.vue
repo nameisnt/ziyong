@@ -36,12 +36,18 @@ const props = withDefaults(
 const settingsStore = useSettingsStore();
 const { settings } = storeToRefs(settingsStore);
 
+const effectiveReader = computed(() => props.reader ?? settings.value.reader);
+
 const displayContent = computed(() => {
   if (props.formatted) return props.content;
-  return formatReaderContent(props.content, props.reader ?? settings.value.reader);
+  return formatReaderContent(props.content, effectiveReader.value);
 });
 
-const renderedContent = computed(() => renderMarkdown(displayContent.value));
+const renderedContent = computed(() =>
+  renderMarkdown(displayContent.value, {
+    splitLinesAsParagraphs: effectiveReader.value.firstLineIndent,
+  }),
+);
 </script>
 
 <style scoped>

@@ -2,6 +2,9 @@
   <section class="pc-file-repository">
     <template v-if="route.page === 'root'">
       <article class="pc-page-section pc-repository-settings">
+        <p class="pc-repository-role-hint">
+          平时防丢用这里：本机增量快照，随时原地回退。换设备或存电脑请去「设置 → 数据」。
+        </p>
         <div class="pc-repository-setting-row">
           <span>
             <strong>自动文件快照</strong>
@@ -417,5 +420,12 @@ onMounted(() => void repository.initialize());
   font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pc-repository-role-hint {
+  margin: 0;
+  color: var(--pc-muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 </style>

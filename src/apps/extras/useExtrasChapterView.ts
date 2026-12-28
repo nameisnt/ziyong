@@ -1,4 +1,5 @@
 import type { ExtraBook, ExtraChapter } from '@/type/extra';
+import { formatExtraChapterDisplayTitle } from '@/util/referenceTitleBadges';
 import type { ComputedRef } from 'vue';
 
 export function useExtrasChapterView(
@@ -20,7 +21,7 @@ export function useExtrasChapterView(
   const catalogItems = computed(() =>
     orderedChapters.value.map(chapter => ({
       id: chapter.id,
-      title: `第 ${chapter.chapterNumber} 章 · ${chapter.title}`,
+      title: formatExtraChapterDisplayTitle(chapter, { includeChapterPrefix: true }),
       versionCount: Math.max(1, chapter.versions.length),
     })),
   );

@@ -116,7 +116,7 @@
         type="button"
         @click="emit('openChapter', chapter.id)"
       >
-        <strong>{{ `第 ${chapter.chapterNumber} 章 · ${chapter.title}` }}</strong>
+        <strong>{{ formatExtraChapterDisplayTitle(chapter, { includeChapterPrefix: true }) }}</strong>
         <ContentVersionBadge :count="Math.max(1, chapter.versions.length)" />
       </button>
     </div>
@@ -129,6 +129,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import ContentVersionBadge from '@/components/ContentVersionBadge.vue';
 import ItemTransferImportAction from '@/components/ItemTransferImportAction.vue';
 import type { ExtraBook, ExtraChapter } from '@/type/extra';
+import { formatExtraChapterDisplayTitle } from '@/util/referenceTitleBadges';
 
 const props = defineProps<{
   book: ExtraBook;

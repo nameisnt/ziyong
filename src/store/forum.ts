@@ -50,7 +50,7 @@ function normalizeName(name: string) {
 type ForumBoardInput = Pick<ForumBoard, 'name'> & Partial<Pick<ForumBoard, 'typeId' | 'typeName' | 'typePrompt'>>;
 
 export const useForumStore = defineStore('forum', () => {
-  const { data, flushCurrentScope, rehydrateFromSettings, resetCurrentScope, scopeKey, switchScope } =
+  const { data, flushCurrentScope, loading, rehydrateFromSettings, resetCurrentScope, scopeKey, switchScope } =
     useChatScopedDomain({
     field: forumField,
     schema: ForumScopeDataSchema,
@@ -463,6 +463,7 @@ export const useForumStore = defineStore('forum', () => {
     getFailedDraft,
     getReply,
     getThread,
+    loading,
     rehydrateFromSettings,
     resetCurrentScope,
     scopeKey,

@@ -8,7 +8,7 @@
       <div class="pc-theater-record-row">
         <button class="pc-soft-btn compact" type="button" :disabled="!entryCount" @click="$emit('open-history')">
           <i class="fa-solid fa-clock-rotate-left"></i>
-          <span>{{ `小剧场记录（${entryCount}）` }}</span>
+          <span>{{ loading && !entryCount ? '小剧场记录（读取中…）' : `小剧场记录（${entryCount}）` }}</span>
         </button>
         <ItemTransferImportAction
           app-id="theater"
@@ -130,6 +130,7 @@ const props = defineProps<{
   failedDrafts: FailedGenerationDraft[];
   getFailedDraftContext: (draft: FailedGenerationDraft) => string;
   getFailedDraftTitle: (draft: FailedGenerationDraft) => string;
+  loading?: boolean;
   previewDraft: GenerationPreviewDraft | null;
   typeUsageCounts: Map<string, number>;
   typePromptGroups: TypePromptGroup[];

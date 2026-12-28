@@ -17,6 +17,7 @@
       :previous-disabled="!previousId"
       :reasoning="entry.generationRecord?.reasoning"
       reasoning-editable
+      :references="viewedReferences"
       :title="entry.title"
       :updated-at="entry.updatedAt"
       :version-count="versions.length"
@@ -82,7 +83,7 @@ import VersionNavigator from '@/components/VersionNavigator.vue';
 import type { ContentCleanupSnapshot } from '@/type/contentVersion';
 import type { SummaryEntry, SummaryEntryVersion } from '@/type/summary';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     catalogItems: CatalogModalItem[];
     catalogOpen: boolean;
@@ -95,6 +96,13 @@ withDefaults(
   }>(),
   { cleanupSnapshot: undefined },
 );
+
+const viewedReferences = computed(() => {
+  const version =
+    props.versions.find(item => item.id === props.viewedVersionId) ??
+    props.versions.find(item => item.id === props.entry.activeVersionId);
+  return (version?.generationRecord ?? props.entry.generationRecord)?.replay?.references;
+});
 
 const emit = defineEmits<{
   bagu: [];

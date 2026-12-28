@@ -8,6 +8,7 @@ import {
   reloadChatScopedDomains,
   writeChatScopedEnvelopeExternalized,
 } from '@/store/chatScoped';
+import { parseChatScopeKey } from '@/util/chatArchive';
 import { flushAllChatScopeFileUploads, loadChatScopeFileCached } from '@/util/chatScopedFiles';
 import {
   countNonActiveVersionsInScope,
@@ -25,6 +26,16 @@ export interface StorageBreakdown {
   scopeFileCount: number;
   scopeFilesBytes: number;
   settingsBytes: number;
+}
+
+export interface ChatStorageBreakdownItem {
+  chatId: string;
+  inlineScopeCount: number;
+  isCurrent: boolean;
+  ownerId: string;
+  scopeFileCount: number;
+  scopeKey: string;
+  totalBytes: number;
 }
 
 export interface BulkCleanupScanResult {
@@ -92,6 +103,58 @@ export function getStorageBreakdown(currentScopeKey: string): StorageBreakdown {
   };
 }
 
+export function listChatStorageBreakdown(currentScopeKey: string): ChatStorageBreakdownItem[] {
+  const fields = getContentChatScopedFields();
+  const encoder = new TextEncoder();
+  const byScope = new Map<
+    string,
+    {
+      inlineScopeCount: number;
+      scopeFileCount: number;
+      totalBytes: number;
+    }
+  >();
+
+  const ensureEntry = (scopeKey: string) => {
+    let existing = byScope.get(scopeKey);
+    if (!existing) {
+      existing = { inlineScopeCount: 0, scopeFileCount: 0, totalBytes: 0 };
+      byScope.set(scopeKey, existing);
+    }
+    return existing;
+  };
+
+  for (const field of fields) {
+    const envelope = readChatScopedEnvelope(field, currentScopeKey);
+    for (const [scopeKey, entry] of Object.entries(envelope.scopeFiles ?? {})) {
+      const bucket = ensureEntry(scopeKey);
+      bucket.scopeFileCount += 1;
+      bucket.totalBytes += Math.max(0, Number(entry.bytes) || 0);
+    }
+    for (const [scopeKey, inlineVal] of Object.entries(envelope.scopes)) {
+      const bucket = ensureEntry(scopeKey);
+      bucket.inlineScopeCount += 1;
+      bucket.totalBytes += encoder.encode(JSON.stringify(inlineVal)).byteLength;
+    }
+  }
+
+  return [...byScope.entries()]
+    .map(([scopeKey, stats]) => {
+      const parsed = parseChatScopeKey(scopeKey);
+      return {
+        chatId: parsed.chatId,
+        inlineScopeCount: stats.inlineScopeCount,
+        isCurrent: scopeKey === currentScopeKey,
+        ownerId: parsed.ownerId,
+        scopeFileCount: stats.scopeFileCount,
+        scopeKey,
+        totalBytes: stats.totalBytes,
+      };
+    })
+    .filter(item => item.totalBytes > 0)
+    .sort((left, right) => right.totalBytes - left.totalBytes || left.scopeKey.localeCompare(right.scopeKey));
+}
+
 async function resolveScopeData(field: string, scopeKey: string, currentScopeKey: string): Promise<unknown | undefined> {
   const envelope = readChatScopedEnvelope(field, currentScopeKey);
   const syncData = getEffectiveScopeDataSync(field, envelope, scopeKey);
@@ -105,13 +168,21 @@ function targetScopeKeysForEnvelope(
   envelope: ReturnType<typeof readChatScopedEnvelope>,
   scopeMode: StorageCleanupScopeMode,
   currentScopeKey: string,
+  targetScopeKeys?: readonly string[],
 ): string[] {
   const allKeys = listEnvelopeScopeKeys(envelope);
+  if (targetScopeKeys) {
+    const selected = new Set(targetScopeKeys);
+    return allKeys.filter(key => selected.has(key));
+  }
   if (scopeMode === 'all') return allKeys;
   return allKeys.filter(key => key === currentScopeKey);
 }
 
-export async function scanBulkReasoningCleanup(scopeMode: StorageCleanupScopeMode): Promise<BulkCleanupScanResult> {
+export async function scanBulkReasoningCleanup(
+  scopeMode: StorageCleanupScopeMode,
+  targetScopeKeys?: readonly string[],
+): Promise<BulkCleanupScanResult> {
   await flushAllChatScopeFileUploads();
   const currentScopeKey = getCurrentChatScopeKey();
   const fields = getContentChatScopedFields();
@@ -121,7 +192,7 @@ export async function scanBulkReasoningCleanup(scopeMode: StorageCleanupScopeMod
 
   for (const field of fields) {
     const envelope = readChatScopedEnvelope(field, currentScopeKey);
-    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey)) {
+    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey, targetScopeKeys)) {
       const data = await resolveScopeData(field, scopeKey, currentScopeKey);
       if (typeof data === 'undefined') continue;
       const stats = countReasoningInScope(data);
@@ -138,6 +209,7 @@ export async function scanBulkReasoningCleanup(scopeMode: StorageCleanupScopeMod
 
 export async function executeBulkReasoningCleanup(
   scopeMode: StorageCleanupScopeMode,
+  targetScopeKeys?: readonly string[],
 ): Promise<{ freedBytes: number; removedCount: number }> {
   await flushAllChatScopeFileUploads();
   const currentScopeKey = getCurrentChatScopeKey();
@@ -148,7 +220,7 @@ export async function executeBulkReasoningCleanup(
   for (const field of fields) {
     const envelope = readChatScopedEnvelope(field, currentScopeKey);
     const updatedScopes: Record<string, unknown> = {};
-    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey)) {
+    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey, targetScopeKeys)) {
       const data = await resolveScopeData(field, scopeKey, currentScopeKey);
       if (typeof data === 'undefined') continue;
       const cloned = klona(data);
@@ -178,7 +250,10 @@ export async function executeBulkReasoningCleanup(
   return { freedBytes, removedCount };
 }
 
-export async function scanBulkOldVersionsCleanup(scopeMode: StorageCleanupScopeMode): Promise<BulkCleanupScanResult> {
+export async function scanBulkOldVersionsCleanup(
+  scopeMode: StorageCleanupScopeMode,
+  targetScopeKeys?: readonly string[],
+): Promise<BulkCleanupScanResult> {
   await flushAllChatScopeFileUploads();
   const currentScopeKey = getCurrentChatScopeKey();
   const fields = getContentChatScopedFields();
@@ -188,7 +263,7 @@ export async function scanBulkOldVersionsCleanup(scopeMode: StorageCleanupScopeM
 
   for (const field of fields) {
     const envelope = readChatScopedEnvelope(field, currentScopeKey);
-    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey)) {
+    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey, targetScopeKeys)) {
       const data = await resolveScopeData(field, scopeKey, currentScopeKey);
       if (typeof data === 'undefined') continue;
       const stats = countNonActiveVersionsInScope(data);
@@ -205,6 +280,7 @@ export async function scanBulkOldVersionsCleanup(scopeMode: StorageCleanupScopeM
 
 export async function executeBulkOldVersionsCleanup(
   scopeMode: StorageCleanupScopeMode,
+  targetScopeKeys?: readonly string[],
 ): Promise<{ freedBytes: number; removedVersions: number }> {
   await flushAllChatScopeFileUploads();
   const currentScopeKey = getCurrentChatScopeKey();
@@ -215,7 +291,7 @@ export async function executeBulkOldVersionsCleanup(
   for (const field of fields) {
     const envelope = readChatScopedEnvelope(field, currentScopeKey);
     const updatedScopes: Record<string, unknown> = {};
-    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey)) {
+    for (const scopeKey of targetScopeKeysForEnvelope(envelope, scopeMode, currentScopeKey, targetScopeKeys)) {
       const data = await resolveScopeData(field, scopeKey, currentScopeKey);
       if (typeof data === 'undefined') continue;
       const cloned = klona(data);

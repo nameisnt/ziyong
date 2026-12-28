@@ -30,7 +30,7 @@
       <article v-for="thread in threads" :key="thread.id" class="pc-list-row pc-thread-row">
         <button class="pc-entry-main" type="button" @click="$emit('open-thread', thread.id)">
           <div class="pc-entry-head">
-            <strong>{{ thread.title }}</strong>
+            <strong>{{ formatForumDisplayTitle(thread) }}</strong>
             <ContentVersionBadge :count="Math.max(1, thread.versions.length)" />
           </div>
           <p>{{ thread.author }} · {{ thread.replies.length }} {{ t`条回复` }}</p>
@@ -54,6 +54,7 @@ import ContentVersionBadge from '@/components/ContentVersionBadge.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import ItemTransferImportAction from '@/components/ItemTransferImportAction.vue';
 import type { ForumThread } from '@/type/forum';
+import { formatForumDisplayTitle } from '@/util/referenceTitleBadges';
 
 defineProps<{
   boardId: string;

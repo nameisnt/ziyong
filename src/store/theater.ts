@@ -39,6 +39,7 @@ export const useTheaterStore = defineStore('theater', () => {
   const {
     data,
     flushCurrentScope,
+    loading,
     rehydrateFromSettings: rehydrateScopeFromSettings,
     resetCurrentScope,
     scopeKey,
@@ -325,6 +326,7 @@ export const useTheaterStore = defineStore('theater', () => {
     flushCurrentScope,
     getEntry,
     getFailedDraft,
+    loading,
     rehydrateFromSettings,
     resetCurrentScope,
     splitEntryVersion,

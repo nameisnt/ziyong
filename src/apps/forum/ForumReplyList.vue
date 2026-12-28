@@ -47,11 +47,12 @@
             <i class="fa-solid fa-pen"></i>
           </button>
         </header>
-        <p v-if="parentFloor(reply.parentReplyId)" class="pc-forum-reply-target">
+        <div v-if="parentFloor(reply.parentReplyId)" class="pc-forum-reply-target">
           <i class="fa-solid fa-reply"></i>
           {{ `回复 #${parentFloor(reply.parentReplyId)}` }}
-        </p>
-        <p class="pc-forum-floor-content">{{ formatReplyContent(reply) }}</p>
+        </div>
+        <!-- eslint-disable-next-line vue/no-v-html -->
+        <div :class="replyContentClass" v-html="formatReplyContent(reply)"></div>
       </article>
       <div v-if="hasMoreReplies" ref="loadMoreSentinelEl" class="pc-forum-load-more">
         <button class="pc-soft-btn compact" type="button" @click="loadMoreReplies">
@@ -69,6 +70,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import { useRegexDisplayStore } from '@/apps/regex-display/store';
 import { applyRegexDisplayRules, contentRegexUsageKey, getRegexRulesByIds } from '@/util/regexDisplay';
 import { useSettingsStore } from '@/store/settings';
+import { renderMarkdown } from '@/util/markdown';
 import { formatReaderContent } from '@/util/readerContent';
 import { storeToRefs } from 'pinia';
 
@@ -112,6 +114,14 @@ function replyUsageKey(id: string) {
   return contentRegexUsageKey('forum-reply', [...props.regexIdentity, id]);
 }
 const { settings } = storeToRefs(useSettingsStore());
+const replyContentClass = computed(() => [
+  'pc-forum-floor-content',
+  'pc-rendered-markdown',
+  {
+    'is-indented': settings.value.reader.firstLineIndent,
+    'is-blank-lines': settings.value.reader.blankLineBetweenLines,
+  },
+]);
 const hasOriginalPosterReplies = computed(() => props.replies.some(reply => reply.isOriginalPoster));
 const visibleReplies = computed(() =>
   filter.value === 'op' ? props.replies.filter(reply => reply.isOriginalPoster) : props.replies,
@@ -136,7 +146,10 @@ function computeReplyContent(reply: ForumReplyListItem, hasReplaceRules: boolean
       : [];
   const rules = ids.length ? getRegexRulesByIds(regexDisplay.rules, ids, 'replace') : [];
   const content = rules.length ? applyRegexDisplayRules(reply.content, rules).content : reply.content;
-  return formatReaderContent(content, settings.value.reader);
+  const formatted = formatReaderContent(content, settings.value.reader);
+  return renderMarkdown(formatted, {
+    splitLinesAsParagraphs: settings.value.reader.firstLineIndent,
+  });
 }
 
 const formattedReplyContents = computed(() => {
@@ -294,8 +307,21 @@ defineExpose({ loadMoreReplies, revealAll });
 .pc-forum-floor-content {
   margin: 8px 0 0;
   color: var(--pc-reader-text, var(--pc-text));
+  font-size: var(--pc-reader-font-size);
   line-height: var(--pc-reader-line-height);
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+}
+
+.pc-forum-floor-content.is-indented :deep(p) {
+  text-indent: 2em;
+}
+
+.pc-forum-floor-content.is-blank-lines :deep(p) {
+  margin-top: 0;
+  margin-bottom: 1em;
+}
+
+.pc-forum-floor-content.is-blank-lines :deep(> *:last-child) {
+  margin-bottom: 0;
 }
 </style>

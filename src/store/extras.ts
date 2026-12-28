@@ -53,7 +53,7 @@ function normalizeChapterNumbers(chapters: ExtraChapter[]) {
 }
 
 export const useExtrasStore = defineStore('extras', () => {
-  const { data, flushCurrentScope, rehydrateFromSettings, resetCurrentScope, scopeKey, switchScope } =
+  const { data, flushCurrentScope, loading, rehydrateFromSettings, resetCurrentScope, scopeKey, switchScope } =
     useChatScopedDomain({
       field: extrasField,
       schema: ExtraScopeDataSchema,
@@ -421,6 +421,7 @@ export const useExtrasStore = defineStore('extras', () => {
     getBook,
     getChapter,
     getSummary,
+    loading,
     rehydrateFromSettings,
     resetCurrentScope,
     scopeKey,

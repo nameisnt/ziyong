@@ -50,7 +50,7 @@
         type="button"
         @click="$emit('open-entry', entry.id)"
       >
-        <strong>{{ entry.kind === 'read-reaction' ? `📖 ${entry.title}` : entry.title }}</strong>
+        <strong>{{ formatDiaryDisplayTitle(entry) }}</strong>
         <span v-if="entry.sourceFloorEnd != null" class="pc-list-row-meta">来源至 {{ entry.sourceFloorEnd }} 楼</span>
       </button>
     </div>
@@ -73,6 +73,7 @@ import FailedDraftList from '@/components/FailedDraftList.vue';
 import ItemTransferImportAction from '@/components/ItemTransferImportAction.vue';
 import type { DiaryBook, DiaryEntry } from '@/type/diary';
 import type { FailedGenerationDraft } from '@/type/generation';
+import { formatDiaryDisplayTitle } from '@/util/referenceTitleBadges';
 
 defineProps<{
   book: DiaryBook;

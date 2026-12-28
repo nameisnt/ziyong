@@ -5,6 +5,9 @@
         <div>
           <strong>备份与恢复</strong>
           <span class="pc-context-meta">{{ currentChatLabel }}</span>
+          <span class="pc-context-meta">
+            换设备或存电脑用这里：导出多文件 ZIP 压缩包。平时防丢与自动快照请用「插件文件仓库」。
+          </span>
         </div>
         <span class="pc-tag">{{ formatSize(storageBreakdown.settingsBytes + storageBreakdown.scopeFilesBytes) }}</span>
       </div>
@@ -140,12 +143,140 @@
           </button>
         </div>
       </div>
+
+      <details v-if="chatStorageBreakdown.length" class="pc-cleanup-group pc-chat-slim-details">
+        <summary class="pc-chat-slim-summary">
+          <strong>按聊天定向瘦身</strong>
+          <span class="pc-context-meta">{{ `共 ${chatStorageBreakdown.length} 个聊天 · 按体积从大到小排序` }}</span>
+        </summary>
+        <div class="pc-chat-slim-toolbar">
+          <span class="pc-context-meta">已选 {{ selectedCleanupScopeKeys.length }} 个聊天</span>
+          <div class="pc-chat-slim-select-actions">
+            <button
+              class="pc-soft-btn compact"
+              type="button"
+              :disabled="cleanupBusy"
+              @click="selectAllCleanupScopes"
+            >
+              全选
+            </button>
+            <button
+              class="pc-soft-btn compact"
+              type="button"
+              :disabled="cleanupBusy || !selectedCleanupScopeKeys.length"
+              @click="clearCleanupScopeSelection"
+            >
+              清空
+            </button>
+          </div>
+        </div>
+        <div class="pc-chat-slim-list">
+          <label v-for="item in chatStorageBreakdown" :key="item.scopeKey" class="pc-chat-slim-row">
+            <input
+              type="checkbox"
+              :checked="selectedCleanupScopeSet.has(item.scopeKey)"
+              :disabled="cleanupBusy"
+              @change="toggleCleanupScope(item.scopeKey)"
+            />
+            <span class="pc-chat-slim-copy">
+              <strong>
+                <span>{{ formatChatBreakdownLabel(item) }}</span>
+                <span v-if="item.isCurrent" class="pc-chat-slim-current">当前</span>
+              </strong>
+              <small>{{
+                `${item.scopeFileCount} 个独立文件${item.inlineScopeCount ? ` · ${item.inlineScopeCount} 份旧内联` : ''}`
+              }}</small>
+            </span>
+            <span class="pc-tag">{{ formatSize(item.totalBytes) }}</span>
+          </label>
+        </div>
+        <div class="pc-data-action-grid">
+          <button
+            class="pc-soft-btn"
+            type="button"
+            :disabled="cleanupBusy || !selectedCleanupScopeKeys.length"
+            @click="runSelectedReasoningCleanup"
+          >
+            清理已选思维链
+          </button>
+          <button
+            class="pc-soft-btn"
+            type="button"
+            :disabled="cleanupBusy || !selectedCleanupScopeKeys.length"
+            @click="runSelectedVersionsCleanup"
+          >
+            已选仅保留当前版本
+          </button>
+        </div>
+      </details>
     </section>
+
+    <Teleport v-if="scopePickerOpen" to="#tavern-phone-root .pc-phone-shell">
+      <div class="pc-modal-backdrop" role="presentation" @click.self="resolveScopePicker(null)">
+        <section
+          ref="scopePickerDialogRef"
+          class="pc-modal-dialog pc-scope-picker-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="选择要导入的聊天来源"
+          tabindex="-1"
+        >
+          <header class="pc-scope-picker-head">
+            <div>
+              <strong>选择要导入的聊天</strong>
+              <span class="pc-context-meta">点击要导入到当前聊天的备份来源</span>
+            </div>
+            <button
+              class="pc-icon-btn"
+              type="button"
+              title="关闭"
+              aria-label="关闭"
+              @click="resolveScopePicker(null)"
+            >
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </header>
+
+          <label v-if="scopePickerOptions.length > 3" class="pc-search-field">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input v-model="scopePickerQuery" type="search" placeholder="搜索角色或聊天名" />
+            <button
+              v-if="scopePickerQuery"
+              class="pc-icon-btn"
+              type="button"
+              title="清空搜索"
+              aria-label="清空搜索"
+              @click="scopePickerQuery = ''"
+            >
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </label>
+
+          <div class="pc-scope-picker-list">
+            <button
+              v-for="option in filteredScopePickerOptions"
+              :key="option.scopeKey"
+              class="pc-list-row pc-scope-picker-row"
+              type="button"
+              @click="resolveScopePicker(option)"
+            >
+              <span class="pc-scope-picker-copy">
+                <strong>{{ option.label }}</strong>
+                <small>{{ option.domainLabels.join('、') || '创作内容' }} · {{ option.items }} 项</small>
+              </span>
+              <i class="fa-solid fa-chevron-right"></i>
+            </button>
+            <div v-if="!filteredScopePickerOptions.length" class="pc-data-table-empty">没有匹配的聊天来源</div>
+          </div>
+        </section>
+      </div>
+    </Teleport>
 
   </div>
 </template>
 
 <script setup lang="ts">
+import { usePhoneModalLifecycle } from '@/composables/usePhoneModalLifecycle';
 import {
   getRegisteredPhoneContentStats,
   type PhoneContentStatsContribution,
@@ -178,9 +309,11 @@ import {
   executeBulkOldVersionsCleanup,
   executeBulkReasoningCleanup,
   getStorageBreakdown,
+  listChatStorageBreakdown,
   migrateAllLegacyInlineScopes,
   scanBulkOldVersionsCleanup,
   scanBulkReasoningCleanup,
+  type ChatStorageBreakdownItem,
   type StorageCleanupScopeMode,
 } from '@/util/storageCleanup';
 
@@ -199,6 +332,22 @@ const backupProgressText = ref('');
 const cleanupBusy = ref(false);
 const statsRefreshTick = ref(0);
 const currentScopeKey = computed(() => getCurrentChatScopeKey());
+const selectedCleanupScopeKeys = ref<string[]>([]);
+const scopePickerDialogRef = ref<HTMLElement | null>(null);
+const scopePickerOpen = ref(false);
+const scopePickerOptions = ref<PhoneBackupScopeOption[]>([]);
+const scopePickerQuery = ref('');
+let scopePickerResolver: ((option: PhoneBackupScopeOption | null) => void) | null = null;
+
+usePhoneModalLifecycle({
+  dialogRef: scopePickerDialogRef,
+  isOpen: () => scopePickerOpen.value,
+  onClose: () => resolveScopePicker(null),
+});
+
+onBeforeUnmount(() => {
+  if (scopePickerResolver) resolveScopePicker(null);
+});
 
 type CurrentContentCard = PhoneContentStatsContribution & {
   current: PhoneContentStatsContribution['current'];
@@ -232,6 +381,48 @@ const storageBreakdown = computed(() => {
   void statsRefreshTick.value;
   return getStorageBreakdown(currentScopeKey.value);
 });
+const chatStorageBreakdown = computed(() => {
+  void statsRefreshTick.value;
+  return listChatStorageBreakdown(currentScopeKey.value);
+});
+const selectedCleanupScopeSet = computed(() => new Set(selectedCleanupScopeKeys.value));
+const filteredScopePickerOptions = computed(() => {
+  const query = scopePickerQuery.value.trim().toLocaleLowerCase();
+  if (!query) return scopePickerOptions.value;
+  return scopePickerOptions.value.filter(option =>
+    `${option.label} ${option.domainLabels.join(' ')}`.toLocaleLowerCase().includes(query),
+  );
+});
+
+watch(chatStorageBreakdown, items => {
+  const valid = new Set(items.map(item => item.scopeKey));
+  selectedCleanupScopeKeys.value = selectedCleanupScopeKeys.value.filter(key => valid.has(key));
+});
+
+function formatChatBreakdownLabel(item: ChatStorageBreakdownItem) {
+  const owner =
+    item.scopeKey === phone.viewingScopeKey
+      ? phone.viewingScopeMeta.ownerName
+      : formatScopeOwner(item.ownerId);
+  const chat = item.chatId && item.chatId !== '__no_chat__' ? item.chatId : '未命名聊天';
+  return `${owner} / ${chat}`;
+}
+
+function toggleCleanupScope(scopeKey: string) {
+  if (selectedCleanupScopeSet.value.has(scopeKey)) {
+    selectedCleanupScopeKeys.value = selectedCleanupScopeKeys.value.filter(key => key !== scopeKey);
+    return;
+  }
+  selectedCleanupScopeKeys.value = [...selectedCleanupScopeKeys.value, scopeKey];
+}
+
+function selectAllCleanupScopes() {
+  selectedCleanupScopeKeys.value = chatStorageBreakdown.value.map(item => item.scopeKey);
+}
+
+function clearCleanupScopeSelection() {
+  selectedCleanupScopeKeys.value = [];
+}
 
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -294,23 +485,33 @@ async function runLegacyInlineMigration() {
     cleanupBusy.value = false;
   }
 }
-async function runBulkReasoningCleanup(mode: StorageCleanupScopeMode) {
+async function runBulkReasoningCleanup(mode: StorageCleanupScopeMode, targetScopeKeys?: readonly string[]) {
   if (cleanupBusy.value) return;
   if (generationTasks.hasRunningTasks) return void toastr.warning('请先暂停正在运行的生成任务，再清理数据');
   cleanupBusy.value = true;
   try {
-    const scan = await scanBulkReasoningCleanup(mode);
+    const scan = await scanBulkReasoningCleanup(mode, targetScopeKeys);
     if (!scan.count) {
-      toastr.info(mode === 'current' ? '当前聊天没有可清理的思维链' : '全部聊天中没有可清理的思维链');
+      toastr.info(
+        targetScopeKeys
+          ? '已选聊天中没有可清理的思维链'
+          : mode === 'current'
+            ? '当前聊天没有可清理的思维链'
+            : '全部聊天中没有可清理的思维链',
+      );
       return;
     }
-    const scopeLabel = mode === 'current' ? '当前聊天' : `全部 ${scan.affectedScopes} 个聊天`;
+    const scopeLabel = targetScopeKeys
+      ? `已选的 ${scan.affectedScopes} 个聊天`
+      : mode === 'current'
+        ? '当前聊天'
+        : `全部 ${scan.affectedScopes} 个聊天`;
     const confirmed = await phone.confirmNotice(
       `将删除${scopeLabel}里的 ${scan.count} 条思维链，预计可释放约 ${formatSize(scan.bytes)}。不会影响已生成的正文内容。`,
       { confirmLabel: '确认清理', kind: 'warning', title: '清理思维链' },
     );
     if (!confirmed) return;
-    const result = await executeBulkReasoningCleanup(mode);
+    const result = await executeBulkReasoningCleanup(mode, targetScopeKeys);
     statsRefreshTick.value += 1;
     toastr.success(`已清理 ${result.removedCount} 条思维链，释放约 ${formatSize(result.freedBytes)}`);
   } catch (error) {
@@ -319,23 +520,33 @@ async function runBulkReasoningCleanup(mode: StorageCleanupScopeMode) {
     cleanupBusy.value = false;
   }
 }
-async function runBulkVersionsCleanup(mode: StorageCleanupScopeMode) {
+async function runBulkVersionsCleanup(mode: StorageCleanupScopeMode, targetScopeKeys?: readonly string[]) {
   if (cleanupBusy.value) return;
   if (generationTasks.hasRunningTasks) return void toastr.warning('请先暂停正在运行的生成任务，再清理数据');
   cleanupBusy.value = true;
   try {
-    const scan = await scanBulkOldVersionsCleanup(mode);
+    const scan = await scanBulkOldVersionsCleanup(mode, targetScopeKeys);
     if (!scan.count) {
-      toastr.info(mode === 'current' ? '当前聊天没有多余的历史版本' : '全部聊天中没有多余的历史版本');
+      toastr.info(
+        targetScopeKeys
+          ? '已选聊天中没有多余的历史版本'
+          : mode === 'current'
+            ? '当前聊天没有多余的历史版本'
+            : '全部聊天中没有多余的历史版本',
+      );
       return;
     }
-    const scopeLabel = mode === 'current' ? '当前聊天' : `全部 ${scan.affectedScopes} 个聊天`;
+    const scopeLabel = targetScopeKeys
+      ? `已选的 ${scan.affectedScopes} 个聊天`
+      : mode === 'current'
+        ? '当前聊天'
+        : `全部 ${scan.affectedScopes} 个聊天`;
     const confirmed = await phone.confirmNotice(
       `将删除${scopeLabel}里 ${scan.count} 个非当前历史版本，预计可释放约 ${formatSize(scan.bytes)}。每条内容当前正在查看/使用的版本都会保留。`,
       { confirmLabel: '确认清理', kind: 'warning', title: '仅保留当前版本' },
     );
     if (!confirmed) return;
-    const result = await executeBulkOldVersionsCleanup(mode);
+    const result = await executeBulkOldVersionsCleanup(mode, targetScopeKeys);
     statsRefreshTick.value += 1;
     toastr.success(`已清理 ${result.removedVersions} 个旧版本，释放约 ${formatSize(result.freedBytes)}`);
   } catch (error) {
@@ -343,6 +554,14 @@ async function runBulkVersionsCleanup(mode: StorageCleanupScopeMode) {
   } finally {
     cleanupBusy.value = false;
   }
+}
+function runSelectedReasoningCleanup() {
+  if (!selectedCleanupScopeKeys.value.length) return;
+  void runBulkReasoningCleanup('all', [...selectedCleanupScopeKeys.value]);
+}
+function runSelectedVersionsCleanup() {
+  if (!selectedCleanupScopeKeys.value.length) return;
+  void runBulkVersionsCleanup('all', [...selectedCleanupScopeKeys.value]);
 }
 function openBackupImport(mode: 'full' | 'scope') {
   backupImportMode.value = mode;
@@ -357,27 +576,27 @@ function rehydrateImportedData() {
   favorites.clearSelection();
   statsRefreshTick.value += 1;
 }
-function formatBackupScopeOption(option: PhoneBackupScopeOption, index: number) {
-  return `${index + 1}. ${option.label}｜${option.domainLabels.join('、') || '创作内容'}｜${option.items} 项`;
-}
 function formatBackupImportPlan(plan: PhoneBackupImportPlan) {
   const lines = [`将覆盖：${plan.domainsToReplace.join('、') || '手机基础设置'}`];
   if (plan.missingDomainLabels.length) lines.push(`备份缺少、将保留当前数据：${plan.missingDomainLabels.join('、')}`);
   if (plan.unknownDomainKeys.length) lines.push(`未识别、将跳过：${plan.unknownDomainKeys.join('、')}`);
   return lines.join('\n');
 }
+function resolveScopePicker(option: PhoneBackupScopeOption | null) {
+  const resolver = scopePickerResolver;
+  scopePickerResolver = null;
+  scopePickerOpen.value = false;
+  scopePickerOptions.value = [];
+  scopePickerQuery.value = '';
+  resolver?.(option);
+}
 async function selectBackupScopeOption(options: PhoneBackupScopeOption[]) {
-  const selected = await phone.promptNotice(
-    ['选择要导入到当前聊天的备份来源，输入序号：', '', ...options.map(formatBackupScopeOption)].join('\n'),
-    {
-      confirmLabel: '选择',
-      initialValue: options.length === 1 ? '1' : '',
-      placeholder: '输入序号',
-      title: '选择备份来源',
-    },
-  );
-  if (selected === null) return null;
-  return options[Number(selected.trim()) - 1] ?? null;
+  scopePickerOptions.value = options;
+  scopePickerQuery.value = '';
+  scopePickerOpen.value = true;
+  return new Promise<PhoneBackupScopeOption | null>(resolve => {
+    scopePickerResolver = resolve;
+  });
 }
 async function onBackupSelected(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -516,5 +735,126 @@ async function onBackupSelected(event: Event) {
   padding: 4px 8px;
   background: color-mix(in srgb, var(--pc-theme-accent) 18%, var(--pc-surface-strong) 82%);
   font-size: 11px;
+}
+.pc-chat-slim-summary {
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+.pc-chat-slim-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pc-chat-slim-toolbar > .pc-context-meta {
+  margin-top: 0;
+}
+.pc-chat-slim-select-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pc-chat-slim-list {
+  display: grid;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-control-radius);
+  background: var(--pc-surface-strong);
+}
+.pc-chat-slim-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.pc-chat-slim-row + .pc-chat-slim-row {
+  border-top: 1px solid var(--pc-border);
+}
+.pc-chat-slim-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.pc-chat-slim-copy strong {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.pc-chat-slim-copy strong > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-chat-slim-copy small {
+  color: var(--pc-muted);
+  font-size: 11px;
+}
+.pc-chat-slim-current {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: color-mix(in srgb, var(--pc-theme-accent) 22%, transparent 78%);
+  color: var(--pc-theme-accent);
+  font-size: 10px;
+  font-weight: 700;
+}
+.pc-scope-picker-dialog {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 10px;
+  width: min(100%, 380px);
+  max-height: min(82%, 520px);
+  padding: 14px;
+}
+.pc-scope-picker-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pc-scope-picker-head > div {
+  min-width: 0;
+}
+.pc-scope-picker-list {
+  display: grid;
+  min-height: 0;
+  align-content: start;
+  gap: 6px;
+  overflow-y: auto;
+}
+.pc-scope-picker-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+.pc-scope-picker-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.pc-scope-picker-copy strong,
+.pc-scope-picker-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-scope-picker-copy small {
+  color: var(--pc-muted);
+  font-size: 11px;
+}
+.pc-scope-picker-row > i {
+  flex: 0 0 auto;
+  color: var(--pc-muted);
+  font-size: 12px;
 }
 </style>

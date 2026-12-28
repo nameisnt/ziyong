@@ -37,3 +37,25 @@ export function collectBranchIds(nodes: PhoneReferenceTreeNode[]): string[] {
   }
   return ids;
 }
+
+export function formatSelectedReferenceTitle(
+  item: Pick<GenerationReferenceItem, 'id' | 'sourcePath' | 'title'>,
+): string {
+  const rawTitle = item.title.trim();
+  const isForumRef = item.id.startsWith('forum:') || item.sourcePath[0] === '论坛';
+  if (!isForumRef) return rawTitle;
+
+  const threadTitle = item.sourcePath[2]?.trim() || '';
+  if (!threadTitle) return rawTitle;
+
+  if (item.id.endsWith(':main') || rawTitle === '仅引用主题') {
+    return `${threadTitle} · 仅主楼`;
+  }
+  if (item.id.endsWith(':full') || rawTitle.startsWith('引用主题和全部回复')) {
+    const countMatch = rawTitle.match(/[（(](\d+)[）)]/u);
+    return countMatch ? `${threadTitle} · 含 ${countMatch[1]} 回复` : `${threadTitle} · 含全部回复`;
+  }
+  if (!rawTitle) return threadTitle;
+  if (rawTitle.includes(threadTitle)) return rawTitle;
+  return `${threadTitle} · ${rawTitle}`;
+}

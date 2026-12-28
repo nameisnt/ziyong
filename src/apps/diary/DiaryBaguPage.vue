@@ -3,7 +3,7 @@
     :apply-handler="applyHandler"
     :content="entry.content"
     :meta="entry.occurredAt"
-    :title="entry.kind === 'read-reaction' ? `📖 ${entry.title}` : entry.title"
+    :title="formatDiaryDisplayTitle(entry)"
   />
 </template>
 
@@ -11,6 +11,7 @@
 import BaguDetailPage from '@/components/BaguDetailPage.vue';
 import type { DiaryEntry } from '@/type/diary';
 import type { BaguWritebackResult } from '@/util/bagu';
+import { formatDiaryDisplayTitle } from '@/util/referenceTitleBadges';
 
 defineProps<{
   applyHandler: (content: string) => BaguWritebackResult | Promise<BaguWritebackResult>;

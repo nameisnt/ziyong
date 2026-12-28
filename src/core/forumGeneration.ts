@@ -36,6 +36,7 @@ export type ForumThreadGenerateConfig = z.infer<typeof ForumThreadGenerateConfig
 export const ForumReplyGenerateConfigSchema = z.object({
   appPrompt: z.string(),
   boardId: z.string(),
+  originReferences: z.string().default(''),
   outputFormat: z.string(),
   threadContext: z.string(),
   threadId: z.string(),
@@ -260,9 +261,10 @@ export function createForumReplyGenerationAdapter(forumStore: {
     actionId: 'generate-replies',
     appId: 'forum',
     buildRequest(config) {
+      const context = [config.originReferences.trim(), config.threadContext.trim()].filter(Boolean).join('\n\n');
       return parsePrettified(GenerationRequestPartsSchema, {
         appPrompt: config.appPrompt,
-        context: config.threadContext,
+        context,
         outputFormat: config.outputFormat,
         taskInstruction: '请根据上述主楼和已有回复继续生成新的论坛回复，不要重写主楼或重复已有回复。',
         userRequirement: config.userRequirement,

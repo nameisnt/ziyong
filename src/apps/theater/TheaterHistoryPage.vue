@@ -46,8 +46,9 @@
       </div>
     </section>
 
+    <EmptyState v-if="loading && !entries.length" :title="t`正在读取当前聊天数据…`" />
     <EmptyState
-      v-if="!entries.length"
+      v-else-if="!entries.length"
       :title="query || selectedTypeKeys.size ? t`暂无匹配记录` : t`还没有小剧场条目`"
     />
     <div v-else class="pc-entry-list">
@@ -58,7 +59,7 @@
         type="button"
         @click="$emit('open-entry', entry.id)"
       >
-        <strong>{{ entry.title }}</strong>
+        <strong>{{ formatTheaterDisplayTitle(entry) }}</strong>
         <ContentVersionBadge :count="Math.max(1, entry.versions.length)" />
       </button>
     </div>
@@ -70,6 +71,7 @@ import CapsuleTag from '@/components/CapsuleTag.vue';
 import ContentVersionBadge from '@/components/ContentVersionBadge.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import type { TheaterEntry } from '@/type/theater';
+import { formatTheaterDisplayTitle } from '@/util/referenceTitleBadges';
 
 export interface TheaterHistoryTypeTab {
   count: number;
@@ -82,6 +84,7 @@ defineProps<{
   entries: TheaterEntry[];
   filteredHistoryTypeTabs: TheaterHistoryTypeTab[];
   historyTypeTabs: TheaterHistoryTypeTab[];
+  loading?: boolean;
   selectedTypeKeys: Set<string>;
 }>();
 

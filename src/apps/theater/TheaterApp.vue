@@ -10,6 +10,7 @@
       :failed-drafts="failedDrafts"
       :get-failed-draft-context="failedDraftContextSummary"
       :get-failed-draft-title="() => '未解析小剧场'"
+      :loading="theater.loading"
       :preview-draft="theaterPreviewDraft"
       :type-usage-counts="typeUsageCounts"
       :type-prompt-groups="theaterTypePromptGroups"
@@ -32,6 +33,7 @@
       :entries="filteredEntries"
       :filtered-history-type-tabs="filteredHistoryTypeTabs"
       :history-type-tabs="historyTypeTabs"
+      :loading="theater.loading"
       :selected-type-keys="selectedHistoryTypeKeys"
       @clear-filters="clearHistoryTypeFilters"
       @invert-visible="invertVisibleHistoryTypeFilters"
@@ -272,6 +274,7 @@ import { resolveGenerationReplayReferences } from '@/util/generationReplay';
 import { createHiddenGenerationRecord, resolveHiddenGenerationReplay } from '@/util/hiddenGenerationRecord';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { formatTheaterDisplayTitle } from '@/util/referenceTitleBadges';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
 import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { completePreviewSave } from '@/util/previewSave';
@@ -500,7 +503,7 @@ const nextEntryId = computed(() =>
 const entryCatalogItems = computed(() =>
   detailEntries.value.map(entry => ({
     id: entry.id,
-    title: entry.title,
+    title: formatTheaterDisplayTitle(entry),
     versionCount: Math.max(1, entry.versions.length),
   })),
 );

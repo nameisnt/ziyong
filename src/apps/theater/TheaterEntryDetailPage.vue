@@ -20,8 +20,9 @@
       :previous-disabled="!previousEntryId"
       :reasoning="viewedEntry.generationRecord?.reasoning"
       reasoning-editable
+      :references="viewedReferences"
       :source-label="viewedEntry.generationRecord?.replay.source.label"
-      :title="viewedEntry.title"
+      :title="displayTitle"
       :updated-at="entry.updatedAt"
       :version-count="entry.versions.length"
       @bagu="$emit('bagu')"
@@ -114,6 +115,7 @@ import ReaderDetailShell from '@/components/ReaderDetailShell.vue';
 import VersionNavigator from '@/components/VersionNavigator.vue';
 import type { CatalogModalItem } from '@/type/catalog';
 import type { TheaterEntry } from '@/type/theater';
+import { formatTheaterDisplayTitle } from '@/util/referenceTitleBadges';
 
 const readerShell = ref<InstanceType<typeof ReaderDetailShell> | null>(null);
 
@@ -131,6 +133,19 @@ const props = defineProps<{
 const viewedVersion = computed(() => props.entry.versions.find(version => version.id === props.viewedVersionId) ?? props.entry.versions.find(version => version.id === props.entry.activeVersionId));
 const cleanupSnapshot = computed(() => viewedVersion.value?.cleanup);
 const resolvedTypeName = computed(() => resolveTheaterTypeName(props.entry, id => prompts.getTypePrompt(id)?.name));
+const viewedReferences = computed(
+  () =>
+    props.viewedEntry.generationRecord?.replay?.references ??
+    viewedVersion.value?.generationReplay?.references ??
+    props.viewedEntry.generationReplay?.references,
+);
+const displayTitle = computed(() =>
+  formatTheaterDisplayTitle(props.entry, {
+    generationRecord: props.viewedEntry.generationRecord,
+    generationReplay: viewedVersion.value?.generationReplay ?? props.viewedEntry.generationReplay,
+    title: props.viewedEntry.title,
+  }),
+);
 
 const catalogOpen = defineModel<boolean>('catalogOpen', { required: true });
 

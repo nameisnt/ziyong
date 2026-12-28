@@ -17,6 +17,7 @@
       :previous-disabled="!previousId"
       :reasoning="viewedGenerationRecord?.reasoning"
       reasoning-editable
+      :references="viewedGenerationRecord?.replay?.references"
       :source-label="viewedGenerationRecord?.replay.source.label"
       :title="entry.title"
       :updated-at="entry.updatedAt"

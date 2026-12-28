@@ -35,7 +35,7 @@ function perspectiveKey(ref: CharacterRef) {
 }
 
 export const useDiaryStore = defineStore('diary', () => {
-  const { data, flushCurrentScope, rehydrateFromSettings, resetCurrentScope, scopeKey, switchScope } =
+  const { data, flushCurrentScope, loading, rehydrateFromSettings, resetCurrentScope, scopeKey, switchScope } =
     useChatScopedDomain({
       field: diaryField,
       schema: DiaryScopeDataSchema,
@@ -390,6 +390,7 @@ export const useDiaryStore = defineStore('diary', () => {
     getFailedDraft,
     getBook,
     getEntry,
+    loading,
     renameBook,
     rehydrateFromSettings,
     resolvePerspectiveAliases,

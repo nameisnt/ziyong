@@ -31,11 +31,11 @@
             class="pc-reference-chip-main"
             type="button"
             :disabled="disabled"
-            :title="compactSelected ? item.title : t`点击查看或修改本次引用正文`"
+            :title="compactSelected ? formatSelectedReferenceTitle(item) : t`点击查看或修改本次引用正文`"
             @click="toggleInlineEdit(item.id)"
           >
             <i v-if="item.unavailable" class="fa-solid fa-triangle-exclamation"></i>
-            <span class="pc-reference-chip-title">{{ item.title }}</span>
+            <span class="pc-reference-chip-title">{{ formatSelectedReferenceTitle(item) }}</span>
             <small v-if="floorBadge(item)" class="pc-reference-chip-floor">{{ floorBadge(item) }}</small>
           </button>
           <button
@@ -54,7 +54,7 @@
       <div v-if="inlineEditingItem && !compactSelected" class="pc-reference-inline-editor">
         <div class="pc-reference-inline-editor-head">
           <div>
-            <strong>{{ inlineEditingItem.title }}</strong>
+            <strong>{{ formatSelectedReferenceTitle(inlineEditingItem) }}</strong>
             <small>{{ inlineEditingItem.sourcePath.join(' / ') }}</small>
           </div>
           <button
@@ -246,7 +246,7 @@
                         <i class="fa-solid fa-grip-lines"></i>
                       </button>
                       <div>
-                        <strong>{{ item.title }}</strong>
+                        <strong>{{ formatSelectedReferenceTitle(item) }}</strong>
                         <small>{{ item.sourcePath.join(' / ') }}</small>
                         <small v-if="item.unavailable" class="pc-reference-unavailable">
                           <i class="fa-solid fa-triangle-exclamation"></i>
@@ -366,6 +366,7 @@ import {
   collectBranchIds,
   collectReferenceLeaves,
   countReferenceLeaves,
+  formatSelectedReferenceTitle,
   referencePreviewSnippet,
 } from '@/components/referencePickerHelpers';
 import { usePhoneModalLifecycle } from '@/composables/usePhoneModalLifecycle';

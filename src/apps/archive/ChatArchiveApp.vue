@@ -132,7 +132,9 @@
           </p>
           <p v-else>
             {{
-              currentFloorBackup ? formatBackupTime(currentFloorBackup.updatedAt) : t`可立即保存当前用户与 AI 楼层。`
+              currentFloorBackup
+                ? `${formatBackupTime(currentFloorBackup.updatedAt)} · 仅保存酒馆原生聊天楼层，与插件创作备份分开`
+                : t`可立即保存当前用户与 AI 原生聊天楼层（与插件创作备份分开保存）。`
             }}
           </p>
         </div>

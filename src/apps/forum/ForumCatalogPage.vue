@@ -45,7 +45,8 @@
       @toggle-all="toggleAllBulkSelection"
     />
 
-    <EmptyState v-if="!boards.length" :title="t`还没有论坛板块`" />
+    <EmptyState v-if="loading && !boards.length" :title="t`正在读取当前聊天数据…`" />
+    <EmptyState v-else-if="!boards.length" :title="t`还没有论坛板块`" />
     <div v-else class="pc-directory-list pc-board-list">
       <article v-for="board in boards" :key="board.id" class="pc-list-row pc-board-row" :class="{ bulk: bulkMode }">
         <BulkSelectionCheckbox
@@ -120,6 +121,7 @@ const props = defineProps<{
   formatBoardMeta: (threadCount: number) => string;
   getFailedDraftContext: (draft: FailedGenerationDraft) => string;
   getFailedDraftTitle: (draft: FailedGenerationDraft) => string;
+  loading?: boolean;
   previewDraft: GenerationPreviewDraft | null;
 }>();
 

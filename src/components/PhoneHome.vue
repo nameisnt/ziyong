@@ -11,7 +11,7 @@
         <HomeActivityPage :active="true" @open="openHomeActivityItem" />
         <label class="pc-search-field pc-home-search">
           <i class="fa-solid fa-magnifying-glass"></i>
-          <input v-model="appSearch" placeholder="搜索 App" />
+          <input v-model="appSearch" placeholder="搜索 App 或当前聊天内容" />
           <button
             v-if="appSearch"
             class="pc-icon-btn"
@@ -84,7 +84,37 @@
             </button>
           </div>
         </section>
-        <EmptyState v-if="!homeSections.some(section => section.apps.length)" compact title="没有匹配的 App" />
+        <section v-if="homeContentSearch.items.length" class="pc-home-content-search">
+          <div class="pc-section-head pc-home-section-head">
+            <strong>当前聊天内容</strong>
+            <span>{{
+              homeContentSearch.total > homeContentSearch.items.length
+                ? `显示前 ${homeContentSearch.items.length} / 共 ${homeContentSearch.total} 篇`
+                : `${homeContentSearch.total} 篇`
+            }}</span>
+          </div>
+          <div class="pc-directory-list">
+            <button
+              v-for="item in homeContentSearch.items"
+              :key="item.key"
+              class="pc-list-row pc-home-content-row"
+              type="button"
+              @click="openHomeContentSearchItem(item)"
+            >
+              <span class="pc-home-content-copy">
+                <strong>{{ item.title }}</strong>
+                <small>{{ item.appLabel }} · {{ item.subtitle }}</small>
+                <small v-if="item.snippet" class="pc-home-content-snippet">{{ item.snippet }}</small>
+              </span>
+              <i class="fa-solid fa-chevron-right"></i>
+            </button>
+          </div>
+        </section>
+        <EmptyState
+          v-if="!homeSections.some(section => section.apps.length) && !homeContentSearch.items.length"
+          compact
+          :title="appSearch.trim() ? '没有匹配的 App 或内容' : '没有匹配的 App'"
+        />
       </section>
     </div>
 
@@ -353,6 +383,10 @@ import { usePhoneStore } from '@/store/phone';
 import { useSettingsStore } from '@/store/settings';
 import { getChatArchiveDomains } from '@/util/chatArchive';
 import type { GenerationActivityItem } from '@/util/generationActivity';
+import {
+  searchCurrentChatHomeContent,
+  type HomeContentSearchResult,
+} from '@/util/homeContentSearch';
 import { storeToRefs } from 'pinia';
 
 type AppStyle = Record<string, string>;
@@ -489,6 +523,10 @@ const homeSections = computed(() => {
       title: '',
     },
   ].filter(section => section.apps.length);
+});
+const homeContentSearch = computed(() => {
+  void viewingScopeKey.value;
+  return appSearch.value.trim() ? searchCurrentChatHomeContent(appSearch.value) : { items: [], total: 0 };
 });
 const homeArchiveDomains = ref(getChatArchiveDomains(viewingScopeKey.value));
 const homeArchiveDomainByApp = computed(() => new Map(homeArchiveDomains.value.map(domain => [domain.appId, domain])));
@@ -725,6 +763,11 @@ function openHomeApp(appId: string, folderId = '') {
 function openHomeActivityItem(item: GenerationActivityItem) {
   rememberHomeSource();
   phone.pushRoute(item.appId, item.routePage, item.title, item.routeParams);
+}
+
+function openHomeContentSearchItem(item: HomeContentSearchResult) {
+  rememberHomeSource();
+  phone.pushRoute(item.appId, item.page, item.routeTitle, item.params);
 }
 
 function getFolderStyle(item: HomeDisplayItem) {
@@ -1382,6 +1425,42 @@ onBeforeUnmount(resetHomeInteractionState);
 }
 .pc-app-tile.insert-end::after {
   right: -6px;
+}
+.pc-home-content-search {
+  display: grid;
+  gap: 8px;
+}
+.pc-home-content-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+.pc-home-content-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.pc-home-content-copy strong,
+.pc-home-content-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pc-home-content-copy small {
+  color: var(--pc-muted);
+  font-size: 11px;
+}
+.pc-home-content-snippet {
+  opacity: 0.86;
+}
+.pc-home-content-row > i {
+  flex: 0 0 auto;
+  color: var(--pc-muted);
+  font-size: 12px;
 }
 @media (prefers-reduced-motion: reduce) {
   .pc-app-tile,

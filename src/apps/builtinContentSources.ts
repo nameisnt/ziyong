@@ -11,6 +11,12 @@ import { resolveTheaterTypeName, useTheaterStore } from '@/store/theater';
 import { getRegexRulesByIds } from '@/util/regexDisplay';
 import { transformReaderMessages } from '@/util/readerRegex';
 import { getChatMessagesSafe } from '@/util/runtime';
+import {
+  formatDiaryDisplayTitle,
+  formatExtraChapterDisplayTitle,
+  formatForumDisplayTitle,
+  formatTheaterDisplayTitle,
+} from '@/util/referenceTitleBadges';
 
 export async function createReaderContentSources(): Promise<PhoneContentConversionSource[]> {
   const reader = useReaderStore();
@@ -78,7 +84,7 @@ export function createDiaryContentSources(): PhoneContentConversionSource[] {
       sourceFloorEnd: entry.sourceFloorEnd,
       sourceLabel: [book.title, entry.occurredAt].filter(Boolean).join(' · '),
       tags: [],
-      title: entry.title,
+      title: formatDiaryDisplayTitle(entry),
     })),
   );
 }
@@ -99,7 +105,7 @@ export function createExtrasContentSources(): PhoneContentConversionSource[] {
       entryId: chapter.id,
       sourceLabel: `${book.title} · 第 ${chapter.chapterNumber} 章`,
       tags: [typeName].filter(Boolean),
-      title: chapter.title,
+      title: formatExtraChapterDisplayTitle(chapter),
     }));
   });
 }
@@ -127,7 +133,7 @@ export function createForumContentSources(): PhoneContentConversionSource[] {
       entryId: thread.id,
       sourceLabel: board.name,
       tags: [typeName].filter(Boolean),
-      title: thread.title,
+      title: formatForumDisplayTitle(thread),
     }));
   });
 }
@@ -145,7 +151,7 @@ export function createTheaterContentSources(): PhoneContentConversionSource[] {
       entryId: entry.id,
       sourceLabel: typeName,
       tags: [typeName].filter(Boolean),
-      title: entry.title,
+      title: formatTheaterDisplayTitle(entry),
     };
   });
 }

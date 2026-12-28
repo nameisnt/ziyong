@@ -17,8 +17,9 @@
       :previous-disabled="!previousId"
       :reasoning="entry.generationRecord?.reasoning"
       reasoning-editable
+      :references="(viewedVersion?.generationRecord ?? entry.generationRecord)?.replay?.references"
       :source-label="entry.generationRecord?.replay.source.label"
-      :title="entry.kind === 'read-reaction' ? `📖 ${entry.title}` : entry.title"
+      :title="displayTitle"
       :updated-at="entry.updatedAt"
       :version-count="versions.length"
       @bagu="emit('bagu')"
@@ -90,6 +91,7 @@ import type { CatalogModalItem } from '@/type/catalog';
 import ReaderDetailShell from '@/components/ReaderDetailShell.vue';
 import VersionNavigator from '@/components/VersionNavigator.vue';
 import type { DiaryEntry, DiaryEntryVersion } from '@/type/diary';
+import { formatDiaryDisplayTitle } from '@/util/referenceTitleBadges';
 
 const props = defineProps<{
   catalogItems: CatalogModalItem[];
@@ -103,6 +105,12 @@ const props = defineProps<{
 
 const viewedVersion = computed(() => props.versions.find(version => version.id === props.viewedVersionId) ?? props.versions.find(version => version.id === props.entry.activeVersionId));
 const cleanupSnapshot = computed(() => viewedVersion.value?.cleanup);
+const displayTitle = computed(() =>
+  formatDiaryDisplayTitle(props.entry, {
+    generationRecord: viewedVersion.value?.generationRecord ?? props.entry.generationRecord,
+    title: props.entry.title,
+  }),
+);
 
 const emit = defineEmits<{
   bagu: [];

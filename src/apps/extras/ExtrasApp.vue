@@ -6,6 +6,7 @@
       :failed-drafts="failedDrafts"
       :get-failed-draft-context="failedDraftContextTitle"
       :get-failed-draft-title="failedDraftTitle"
+      :loading="extras.loading"
       :shelf-books="shelfBooks"
       :summary-preview-draft="extraSummaryPreviewDraft"
       @create="openCreateBook"

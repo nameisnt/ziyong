@@ -4,6 +4,7 @@
       v-if="route.page === 'root'"
       :failed-drafts="failedDrafts"
       :get-failed-draft-context="failedDraftBookTitle"
+      :loading="diary.loading"
       :preview-draft="diaryPreviewDraft"
       :shelf-books="shelfBooks"
       @create="openCreationMode"
@@ -282,6 +283,7 @@ import {
 import { getCurrentChatScopeKey } from '@/store/chatScoped';
 import { useDiaryStore } from '@/store/diary';
 import { useGenerationAliasesStore } from '@/store/generationAliases';
+import { formatDiaryDisplayTitle } from '@/util/referenceTitleBadges';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { usePhoneStore } from '@/store/phone';
 import { usePluginPresetStore } from '@/store/pluginPresets';
@@ -768,7 +770,7 @@ const {
   nextId: nextEntryId,
   previousId: previousEntryId,
 } = useCatalogDetailNavigation(filteredEntries, activeEntry, entry =>
-  entry.kind === 'read-reaction' ? `📖 ${entry.title}` : entry.title,
+  formatDiaryDisplayTitle(entry),
 );
 const shelfBooks = computed(() =>
   books.value.map(book => ({

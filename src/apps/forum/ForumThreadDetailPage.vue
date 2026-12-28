@@ -16,8 +16,9 @@
       previous-disabled
       :reasoning="viewedGenerationRecord?.reasoning"
       reasoning-editable
+      :references="viewedReferences"
       :source-label="viewedGenerationRecord?.replay.source.label"
-      :title="thread.title"
+      :title="displayTitle"
       :updated-at="thread.updatedAt"
       :version-count="versions.length"
       @bagu="$emit('bagu')"
@@ -84,6 +85,7 @@ import VersionNavigator from '@/components/VersionNavigator.vue';
 import ForumReplyList from '@/apps/forum/ForumReplyList.vue';
 import ForumReplyEditDialog from '@/apps/forum/ForumReplyEditDialog.vue';
 import type { ForumReply, ForumThread, ForumThreadVersion } from '@/type/forum';
+import { formatForumDisplayTitle } from '@/util/referenceTitleBadges';
 
 const props = defineProps<{
   boardName: string;
@@ -141,6 +143,19 @@ const viewedGenerationRecord = computed(
   () =>
     props.versions.find(version => version.id === props.viewedVersionId)?.generationRecord ||
     props.thread.generationRecord,
+);
+const viewedReferences = computed(
+  () =>
+    viewedGenerationRecord.value?.replay?.references ??
+    viewedVersion.value?.generationReplay?.references ??
+    props.thread.generationReplay?.references,
+);
+const displayTitle = computed(() =>
+  formatForumDisplayTitle(props.thread, {
+    generationRecord: viewedGenerationRecord.value,
+    generationReplay: viewedVersion.value?.generationReplay ?? props.thread.generationReplay,
+    title: props.thread.title,
+  }),
 );
 </script>
 

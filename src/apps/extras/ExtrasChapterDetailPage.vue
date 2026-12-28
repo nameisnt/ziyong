@@ -17,8 +17,9 @@
       :previous-disabled="!previousId"
       :reasoning="viewedGenerationRecord?.reasoning"
       reasoning-editable
+      :references="viewedGenerationRecord?.replay?.references"
       :source-label="viewedGenerationRecord?.replay?.source.label || viewedGenerationRecord?.sourceLabel"
-      :title="`第 ${chapter.chapterNumber} 章 · ${chapter.title}`"
+      :title="displayTitle"
       :updated-at="chapter.updatedAt"
       :version-count="versions.length"
       @bagu="emit('bagu')"
@@ -81,6 +82,7 @@ import type { CatalogModalItem } from '@/type/catalog';
 import ReaderDetailShell from '@/components/ReaderDetailShell.vue';
 import VersionNavigator from '@/components/VersionNavigator.vue';
 import type { ExtraChapter, ExtraChapterVersion } from '@/type/extra';
+import { formatExtraChapterDisplayTitle } from '@/util/referenceTitleBadges';
 
 const props = defineProps<{
   catalogItems: CatalogModalItem[];
@@ -99,6 +101,13 @@ const viewedGenerationRecord = computed(
   () =>
     props.versions.find(version => version.id === props.viewedVersionId)?.generationRecord ||
     props.chapter.generationRecords.at(-1),
+);
+const displayTitle = computed(() =>
+  formatExtraChapterDisplayTitle(props.chapter, {
+    generationRecord: viewedGenerationRecord.value,
+    includeChapterPrefix: true,
+    title: props.chapter.title,
+  }),
 );
 
 const emit = defineEmits<{

@@ -6,7 +6,9 @@
       @open="$emit('open-preview')"
       @open-id="$emit('open-preview', $event)"
     />
+    <EmptyState v-if="loading && !shelfBooks.length" title="正在读取当前聊天数据…" />
     <BookShelf
+      v-else
       :books="shelfBooks"
       create-label="生成日记"
       create-subtitle="选择生成方式"
@@ -27,6 +29,7 @@
 
 <script setup lang="ts">
 import BookShelf from '@/components/BookShelf.vue';
+import EmptyState from '@/components/EmptyState.vue';
 import FailedDraftList from '@/components/FailedDraftList.vue';
 import PreviewDraftNotice from '@/components/PreviewDraftNotice.vue';
 import type { GenerationPreviewDraft } from '@/store/previewDrafts';
@@ -43,6 +46,7 @@ interface DiaryShelfBook {
 defineProps<{
   failedDrafts: FailedGenerationDraft[];
   getFailedDraftContext: (draft: FailedGenerationDraft) => string;
+  loading?: boolean;
   previewDraft: GenerationPreviewDraft | null;
   shelfBooks: DiaryShelfBook[];
 }>();

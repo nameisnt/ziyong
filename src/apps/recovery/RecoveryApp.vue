@@ -1,6 +1,9 @@
 <template>
   <section class="pc-recovery-app" aria-label="酒馆备份管理">
     <section v-if="route.page === 'root'" class="pc-recovery-page">
+      <p class="pc-recovery-role-hint">
+        管理酒馆原生 backups 目录里的聊天备份与设置快照，可扫描、预览或清理重复旧备份。
+      </p>
       <div class="pc-directory-list">
         <button class="pc-list-row pc-recovery-category-row" type="button" @click="openChatBackups">
           <span class="pc-recovery-category-icon"><i class="fa-solid fa-comments"></i></span>
@@ -547,6 +550,14 @@ function openDuplicates(groupId = '') {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pc-recovery-role-hint {
+  margin: 0;
+  padding: 2px 2px 0;
+  color: var(--pc-muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 </style>

@@ -10,6 +10,12 @@ import type { ContentCleanupSnapshot, ContentVersionBase } from '@/type/contentV
 import { resolveContentVersion } from '@/util/contentVersions';
 import type { GenerationReferenceItem } from '@/util/references';
 import type { HiddenGenerationRecord } from '@/type/generation';
+import {
+  formatDiaryDisplayTitle,
+  formatExtraChapterDisplayTitle,
+  formatForumDisplayTitle,
+  formatTheaterDisplayTitle,
+} from '@/util/referenceTitleBadges';
 
 function makeItem(input: {
   cleanup?: ContentCleanupSnapshot;
@@ -87,7 +93,7 @@ export function createExtrasReferenceTree() {
               id: `extras:${book.id}:chapter:${chapter.id}`,
               sourcePath: ['番外', book.title],
               timeLabel: `第 ${chapter.chapterNumber} 章`,
-              title: `第 ${chapter.chapterNumber} 章 · ${chapter.title}`,
+              title: formatExtraChapterDisplayTitle(chapter, { includeChapterPrefix: true }),
               updatedAt: chapter.updatedAt,
             }),
           ),
@@ -127,7 +133,7 @@ export function createDiaryReferenceTree() {
               id: `diary:${book.id}:entry:${entry.id}`,
               sourcePath: ['日记', book.title],
               timeLabel: entry.occurredAt,
-              title: entry.title,
+              title: formatDiaryDisplayTitle(entry),
               updatedAt: entry.updatedAt,
             }),
           ),
@@ -187,7 +193,7 @@ export function createTheaterReferenceTree() {
               id: `theater:entry:${entry.id}`,
               sourcePath: ['小剧场', typeName],
               timeLabel: typeName,
-              title: entry.title,
+              title: formatTheaterDisplayTitle(entry),
               updatedAt: entry.updatedAt,
             }),
           ),
@@ -233,15 +239,16 @@ export function createForumReferenceTree() {
       branch(
         `forum:${board.id}`,
         board.name,
-        sortByUpdatedAt(board.threads).map(thread =>
-          branch(`forum:${board.id}:thread:${thread.id}`, thread.title, [
+        sortByUpdatedAt(board.threads).map(thread => {
+          const displayThreadTitle = formatForumDisplayTitle(thread);
+          return branch(`forum:${board.id}:thread:${thread.id}`, displayThreadTitle, [
             leaf(
               makeItem({
                 cleanup: activeCleanup(thread),
-              content: `帖子标题：${thread.title}\n主楼作者：${thread.author}（楼主）\n\n${thread.content}`,
+                content: `帖子标题：${thread.title}\n主楼作者：${thread.author}（楼主）\n\n${thread.content}`,
                 floorEnd: lastSourceFloor(thread.generationRecord),
                 id: `forum:${board.id}:thread:${thread.id}:main`,
-                sourcePath: ['论坛', board.name, thread.title],
+                sourcePath: ['论坛', board.name, displayThreadTitle],
                 title: '仅引用主题',
                 updatedAt: thread.updatedAt,
               }),
@@ -260,13 +267,13 @@ export function createForumReferenceTree() {
                 ].join('\n\n'),
                 floorEnd: lastSourceFloor(thread.generationRecord),
                 id: `forum:${board.id}:thread:${thread.id}:full`,
-                sourcePath: ['论坛', board.name, thread.title],
+                sourcePath: ['论坛', board.name, displayThreadTitle],
                 title: `引用主题和全部回复（${thread.replies.length}）`,
                 updatedAt: thread.updatedAt,
               }),
             ),
-          ]),
-        ),
+          ]);
+        }),
       ),
     ),
   );

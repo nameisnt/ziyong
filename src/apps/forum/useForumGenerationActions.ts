@@ -37,6 +37,7 @@ interface ForumGenerationActionsOptions {
   clearPreviewDraft: () => void;
   failedDraftRawOutput: Ref<string>;
   formattedReferences: ComputedRef<string>;
+  formattedReplyOriginReferences: ComputedRef<string>;
   generationState: ForumGenerationState;
   persistPreviewDraft: (params: Record<string, string>) => void;
   replyGenerationDraft: ForumSourceDraft;
@@ -211,6 +212,7 @@ export function useForumGenerationActions(options: ForumGenerationActionsOptions
       const config: ForumReplyGenerateConfig = {
         appPrompt: prompts.specialPrompts.forumReplies,
         boardId,
+        originReferences: options.formattedReplyOriginReferences.value,
         outputFormat: options.buildRepliesOutputFormat(),
         threadContext: options.buildReplyThreadContext(thread),
         threadId,
