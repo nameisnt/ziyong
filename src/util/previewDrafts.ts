@@ -21,6 +21,7 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
   const phone = usePhoneStore();
   const previewDrafts = usePreviewDraftStore();
   const activeDraftId = ref<string | null>(null);
+  let suppressNextDraftPersist = false;
 
   usePreviewSession({
     appId: options.appId,
@@ -41,6 +42,7 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
     if (!saved) return null;
     activeDraftId.value = saved.id;
     const restored = klona(saved.preview) as TPreview;
+    suppressNextDraftPersist = true;
     options.setPreview(
       options.normalizePreview ? options.normalizePreview(restored, { ...saved.routeParams }) : restored,
     );
@@ -139,6 +141,9 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
     () => options.route.value,
     current => {
       if (current.appId === options.appId && current.page === options.page) {
+        if (options.getPreview() && activeDraftId.value && previewDrafts.getPreviewDraftById(activeDraftId.value)) {
+          return;
+        }
         restorePreviewDraft();
       }
     },
@@ -148,6 +153,10 @@ export function usePreviewDraftPersistence<TPreview>(options: PreviewDraftPersis
   watch(
     () => options.getPreview(),
     preview => {
+      if (suppressNextDraftPersist) {
+        suppressNextDraftPersist = false;
+        return;
+      }
       if (preview) debouncedDraftPersist.schedule();
       else debouncedDraftPersist.cancel();
     },

@@ -436,7 +436,7 @@ export const usePhoneStore = defineStore('phone', () => {
       const current = currentRoute.value;
       const stillGenerating = current.appId === appId && current.page.toLocaleLowerCase().includes('generate');
       if (stillGenerating) {
-        replaceRoute(appId, page, title, params);
+        replacePage(page, title, params);
         return true;
       }
 

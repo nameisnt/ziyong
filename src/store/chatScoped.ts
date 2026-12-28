@@ -41,6 +41,21 @@ const liveScopedDomains = new Set<{
   flushPending: () => void;
   reload: () => void;
 }>();
+const STALE_SCOPE_FILE_CLEANUP_DELAY_MS = 15_000;
+const HYDRATION_RETRY_DELAY_MS = 1200;
+const reportedHydrationErrorKeys = new Set<string>();
+
+function scheduleDeferredScopeFileDelete(path: string) {
+  if (!path) return;
+  const run = () => {
+    void deleteChatScopeFile(path);
+  };
+  if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+    window.setTimeout(run, STALE_SCOPE_FILE_CLEANUP_DELAY_MS);
+    return;
+  }
+  setTimeout(run, STALE_SCOPE_FILE_CLEANUP_DELAY_MS);
+}
 
 // 任何一次作用域数据写入都会推进这个版本号，供「用过的作用域」等扫描结果做缓存失效。
 let chatScopedRevision = 0;
@@ -113,6 +128,7 @@ function isTrackableCollection(value: unknown): value is object {
   if (!value || typeof value !== 'object') return false;
   const raw = toRaw(value);
   if (!raw || typeof raw !== 'object') return false;
+  if ((raw as Record<string, unknown>).__v_skip === true) return false;
   if (Array.isArray(raw)) return true;
   const proto = Object.getPrototypeOf(raw);
   return proto === Object.prototype || proto === null;
@@ -244,7 +260,8 @@ function yieldToMainThread(): Promise<void> {
   });
 }
 
-// replay / generationReplay 写入后只读不改，标记 markRaw 可避免 Vue 为每条版本的提示词快照建立数万个响应式 Proxy。
+// replay / generationReplay / cleanup / source 以及论坛单条回复叶子对象均按不可变替换方式维护，
+// 标记 markRaw 可避免 Vue 与 writeTracker 为数千条历史版本回复和提示词快照建立海量响应式 Proxy。
 export function markImmutableScopeSubtrees<T>(value: T): T {
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) {
@@ -256,8 +273,18 @@ export function markImmutableScopeSubtrees<T>(value: T): T {
     if (!isRecord(node)) return;
     for (const key of Object.keys(node)) {
       const child = node[key];
-      if ((key === 'replay' || key === 'generationReplay') && isRecord(child)) {
+      if ((key === 'replay' || key === 'generationReplay' || key === 'cleanup' || key === 'source') && isRecord(child)) {
         node[key] = markRaw(child);
+        continue;
+      }
+      if (key === 'replies' && Array.isArray(child)) {
+        for (let index = 0; index < child.length; index += 1) {
+          const reply = child[index];
+          if (isRecord(reply)) {
+            if (isRecord(reply.source)) reply.source = markRaw(reply.source);
+            child[index] = markRaw(reply);
+          }
+        }
         continue;
       }
       visit(child);
@@ -383,6 +410,10 @@ export async function ensureChatDomainsLoadedForScope(fields: readonly string[],
 export async function hydrateChatScopedEnvelopeForExport(
   field: string,
   targetScopeKeys?: readonly string[],
+  options?: {
+    onFileError?: (detail: { error: unknown; field: string; path: string; scopeKey: string }) => void;
+    tolerateMissingFiles?: boolean;
+  },
 ): Promise<ChatScopedEnvelope> {
   flushChatScopedDomains();
   await flushAllChatScopeFileUploads();
@@ -400,8 +431,14 @@ export async function hydrateChatScopedEnvelopeForExport(
     }
     const fileEntry = envelope.scopeFiles?.[key];
     if (fileEntry) {
-      const decoded = await loadChatScopeFileCached(field, key, fileEntry, currentScopeKey);
-      scopes[key] = klona(decoded);
+      try {
+        const decoded = await loadChatScopeFileCached(field, key, fileEntry, currentScopeKey);
+        scopes[key] = klona(decoded);
+      } catch (error) {
+        options?.onFileError?.({ error, field, path: fileEntry.path, scopeKey: key });
+        if (!options?.tolerateMissingFiles) throw error;
+        console.warn(`[tavern-phone] Skipped unreadable scope file during export (${field}/${key}):`, error);
+      }
       await yieldToMainThread();
     }
   }
@@ -532,7 +569,7 @@ export async function migrateInlineChatScopesToFiles(fields: readonly string[]) 
         nextScopeFiles[key] = uploaded;
         delete nextScopes[key];
         setCachedChatScopeData(field, key, decoded, currentScopeKey, uploaded.path);
-        if (oldPath && oldPath !== uploaded.path) void deleteChatScopeFile(oldPath);
+        if (oldPath && oldPath !== uploaded.path) scheduleDeferredScopeFileDelete(oldPath);
         changed = true;
         migratedScopes += 1;
         freedBytes += inlineBytes;
@@ -741,9 +778,13 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     return _.isEqual(value, defaultData ?? options.createDefault());
   }
 
-  function parseScopeData(raw: unknown, targetScopeKey: string, defaultData: T) {
+  function parseScopeData(raw: unknown, targetScopeKey: string, defaultData: T, alreadyFresh = false) {
     try {
-      return markImmutableScopeSubtrees(parsePrettified(options.schema, klona(decodeScopePayload(raw))));
+      const decoded = decodeScopePayload(raw);
+      const isEncodedFresh =
+        alreadyFresh || (isRecord(raw) && raw.formatVersion === 2 && isRecord(raw.replayPool));
+      const input = isEncodedFresh ? decoded : klona(decoded);
+      return markImmutableScopeSubtrees(parsePrettified(options.schema, input));
     } catch (error) {
       configError.value = `聊天数据“${targetScopeKey}”校验失败：${error instanceof Error ? error.message : '数据格式无效'}`;
       rawConfig.value = klona(raw);
@@ -765,6 +806,7 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     fileScopeKey: string,
     entry: ChatScopedFileEntry,
     adoptCanonicalKey: boolean,
+    retryCount = 0,
   ) {
     loadToken += 1;
     const token = loadToken;
@@ -774,10 +816,12 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
         if (token !== loadToken || scopeKey.value !== targetScopeKey) return;
         const defaultData = options.createDefault();
         hydrating.value = true;
-        const parsed = parseScopeData(decoded, fileScopeKey, defaultData);
+        configError.value = '';
+        const parsed = parseScopeData(decoded, fileScopeKey, defaultData, true);
         if (!configError.value) {
           data.value = parsed;
           dirty = false;
+          reportedHydrationErrorKeys.delete(`${options.field}\0${targetScopeKey}\0${entry.path}`);
           if (!isSameAsDefaultScope(parsed, defaultData)) {
             markLegacyScopesMigrated(targetScopeKey);
           }
@@ -792,8 +836,23 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
       })
       .catch(error => {
         if (token !== loadToken || scopeKey.value !== targetScopeKey) return;
-        configError.value = `聊天数据文件读取失败（${targetScopeKey}）：${error instanceof Error ? error.message : '文件无法读取'}`;
+        if (retryCount < 1 && typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+          window.setTimeout(() => {
+            if (token !== loadToken || scopeKey.value !== targetScopeKey) return;
+            startAsyncFileHydration(targetScopeKey, fileScopeKey, entry, adoptCanonicalKey, retryCount + 1);
+          }, HYDRATION_RETRY_DELAY_MS);
+          return;
+        }
+        const detail = error instanceof Error ? error.message : '文件无法读取';
+        configError.value = `聊天数据文件读取失败（${targetScopeKey}）：${detail}`;
         loading.value = false;
+        console.error(`[tavern-phone] Failed to hydrate scope file ${options.field}/${fileScopeKey} (${entry.path}):`, error);
+        const noticeKey = `${options.field}\0${targetScopeKey}\0${entry.path}`;
+        if (!reportedHydrationErrorKeys.has(noticeKey)) {
+          reportedHydrationErrorKeys.add(noticeKey);
+          const notifyError = getOptionalGlobalValue<{ error?: (message: string) => void }>('toastr')?.error;
+          notifyError?.(`${detail}；数据索引未丢失，请勿清空或覆盖，可切换聊天重试或检查 user/files`);
+        }
       });
   }
 
@@ -936,7 +995,9 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
         updateCachedChatScopePath(options.field, targetScopeKey, uploaded.path);
         persistEnvelope();
         if (oldPath && oldPath !== uploaded.path) {
-          void deleteChatScopeFile(oldPath);
+          // 旧版随机后缀文件名在迁移到固定文件名后延迟清理，确保 settings.json 先完成落盘，
+          // 避免强退/卡死时旧文件已删而 settings.json 仍指向旧路径导致 404。
+          scheduleDeferredScopeFileDelete(oldPath);
         }
       } catch (error) {
         if (seq !== getChatScopeWriteSeq(options.field, targetScopeKey)) return;
@@ -1023,12 +1084,28 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
   }
 
   function switchScope(nextScopeKey: string) {
-    if (nextScopeKey === scopeKey.value) return;
+    if (nextScopeKey === scopeKey.value) {
+      const latestEnvelope = readChatScopedEnvelope(options.field, nextScopeKey);
+      const latestFile = latestEnvelope.scopeFiles?.[nextScopeKey];
+      const shouldRetryCurrent =
+        !loading.value &&
+        (Boolean(configError.value) ||
+          (Boolean(latestFile) && isSameAsDefaultScope(writeTracker.toPlainRoot(rawData.value))));
+      if (!shouldRetryCurrent) return;
+      envelope.value = latestEnvelope;
+      hydrating.value = true;
+      configError.value = '';
+      rawConfig.value = undefined;
+      data.value = loadScopeData(nextScopeKey);
+      hydrating.value = false;
+      return;
+    }
 
     if (dirty || persistTimer !== null) {
       persistCurrentScope();
     }
 
+    envelope.value = readChatScopedEnvelope(options.field, nextScopeKey);
     hydrating.value = true;
     configError.value = '';
     rawConfig.value = undefined;

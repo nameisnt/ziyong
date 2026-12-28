@@ -146,14 +146,33 @@ function findActiveVersion(item: Record<string, unknown>): Record<string, unknow
 }
 
 function sameJson(left: unknown, right: unknown): boolean {
-  if (left === right) return true;
-  if (!left || !right || typeof left !== typeof right) return false;
-  if (Array.isArray(left) && Array.isArray(right)) {
-    if (left.length !== right.length) return false;
-  } else if (isRecord(left) && isRecord(right)) {
-    if (left.id !== right.id || left.reasoning !== right.reasoning) return false;
+  if (Object.is(left, right)) return true;
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameJson(left[index], right[index])) return false;
+    }
+    return true;
   }
-  return JSON.stringify(left) === JSON.stringify(right);
+  if (Array.isArray(right)) return false;
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj);
+  const rightKeys = Object.keys(rightObj);
+  let leftDefined = 0;
+  for (let index = 0; index < leftKeys.length; index += 1) {
+    const key = leftKeys[index]!;
+    const leftVal = leftObj[key];
+    if (typeof leftVal === 'undefined') continue;
+    leftDefined += 1;
+    if (!sameJson(leftVal, rightObj[key])) return false;
+  }
+  let rightDefined = 0;
+  for (let index = 0; index < rightKeys.length; index += 1) {
+    if (typeof rightObj[rightKeys[index]!] !== 'undefined') rightDefined += 1;
+  }
+  return leftDefined === rightDefined;
 }
 
 function encodeNode(value: unknown, pool: Record<string, string>): unknown {

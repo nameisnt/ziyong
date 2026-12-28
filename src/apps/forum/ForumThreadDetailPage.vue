@@ -4,7 +4,7 @@
       :content="displayedContent"
       :context-label="boardName"
       display-app-id="forum"
-      :display-identity="[thread.id, viewedVersionId]"
+      :display-identity="displayIdentity"
       :cleanup-snapshot="cleanupSnapshot"
       :display-versions="versions"
       :active-version-id="thread.activeVersionId"
@@ -21,7 +21,7 @@
       :updated-at="thread.updatedAt"
       :version-count="versions.length"
       @bagu="$emit('bagu')"
-      @bottom="$emit('bottom')"
+      @bottom="handleScrollBottom"
       @catalog="$emit('catalog')"
       @clear-version-reasonings="$emit('clear-version-reasonings', $event)"
       @delete-versions="$emit('delete-versions', $event)"
@@ -49,9 +49,10 @@
       </template>
       <template #after-content>
         <ForumReplyList
+          ref="replyListRef"
           editable
           :replies="replies"
-          :regex-identity="[thread.id, viewedVersionId]"
+          :regex-identity="displayIdentity"
           @edit="editingReply = $event"
         />
       </template>
@@ -127,6 +128,14 @@ function saveReply(input: Pick<ForumReply, 'author' | 'content' | 'isOriginalPos
 
 const viewedVersion = computed(() => props.versions.find(version => version.id === props.viewedVersionId) ?? props.versions.find(version => version.id === props.thread.activeVersionId));
 const cleanupSnapshot = computed(() => viewedVersion.value?.cleanup);
+const displayIdentity = computed(() => [props.thread.id, props.viewedVersionId]);
+const replyListRef = ref<{ revealAll: () => void } | null>(null);
+
+async function handleScrollBottom() {
+  replyListRef.value?.revealAll();
+  await nextTick();
+  emit('bottom');
+}
 
 const viewedGenerationRecord = computed(
   () =>

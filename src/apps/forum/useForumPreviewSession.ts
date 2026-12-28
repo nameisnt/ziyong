@@ -1,4 +1,4 @@
-import { createForumReplySnapshots, materializeForumReplies, persistForumReplyDrafts } from '@/core/forumGeneration';
+import { createForumReplySnapshots, materializeForumReplies } from '@/core/forumGeneration';
 import { contentCleanupForPreview } from '@/util/contentCleanup';
 import { useForumStore } from '@/store/forum';
 import type { GenerationReplaySnapshot, HiddenGenerationRecord } from '@/type/generation';
@@ -128,8 +128,7 @@ export function useForumPreviewSession(options: ForumPreviewSessionOptions) {
       return;
     }
 
-    persistForumReplyDrafts(
-      options.store.createReply,
+    options.store.appendReplies(
       preview.boardId,
       preview.threadId,
       preview.replies,

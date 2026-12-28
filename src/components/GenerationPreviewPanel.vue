@@ -171,6 +171,7 @@ const props = withDefaults(
     rawPlaceholder?: string;
     reparseLabel?: string;
     reparseHandler?: () => boolean | Promise<boolean>;
+    renderMarkdownEnabled?: boolean;
     reasoning?: string;
     reasoningEditable?: boolean;
     saveDisabled?: boolean;
@@ -205,6 +206,7 @@ const props = withDefaults(
     rawPlaceholder: '在这里修改 AI 返回的原始 XML。',
     reparseLabel: '重新解析',
     reparseHandler: undefined,
+    renderMarkdownEnabled: true,
     reasoning: '',
     reasoningEditable: false,
     saveDisabled: false,
@@ -250,7 +252,9 @@ const editableContent = computed({
 
 const showPreviewHeader = computed(() => activeView.value === 'preview' && !editingContent.value);
 const displayContent = computed(() => props.content);
-const renderedContent = computed(() => renderMarkdown(displayContent.value));
+const renderedContent = computed(() =>
+  props.renderMarkdownEnabled && showPreviewHeader.value ? renderMarkdown(displayContent.value) : '',
+);
 const contentHasPendingChanges = computed(() => props.content !== acceptedContent.value);
 const rawHasPendingChanges = computed(() => props.raw.trim() !== acceptedRaw.value.trim());
 

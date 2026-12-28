@@ -126,6 +126,12 @@ function buildBoardDescriptionInstruction(config: ForumThreadGenerateConfig) {
 }
 
 export function createForumThreadGenerationAdapter(forumStore: {
+  appendReplies?: (
+    boardId: string,
+    threadId: string,
+    replies: ForumReplyDraftInput[],
+    versionId?: string,
+  ) => ForumReply[];
   createThread: (
     boardId: string,
     input: Pick<ForumThread, 'title' | 'author' | 'content'> &
@@ -208,12 +214,9 @@ export function createForumThreadGenerationAdapter(forumStore: {
         throw new Error('目标板块不存在，无法保存论坛帖子');
       }
       const materialized = materializeForumReplies([], result.replies, context.source);
-      const createdReplies = persistForumReplyDrafts(
-        forumStore.createReply,
-        board.id,
-        created.thread.id,
-        materialized.replies,
-      );
+      const createdReplies = forumStore.appendReplies
+        ? forumStore.appendReplies(board.id, created.thread.id, materialized.replies)
+        : persistForumReplyDrafts(forumStore.createReply, board.id, created.thread.id, materialized.replies);
 
       return {
         board,
@@ -239,6 +242,12 @@ export function createForumThreadGenerationAdapter(forumStore: {
 }
 
 export function createForumReplyGenerationAdapter(forumStore: {
+  appendReplies?: (
+    boardId: string,
+    threadId: string,
+    replies: ForumReplyDraftInput[],
+    versionId?: string,
+  ) => ForumReply[];
   createReply: (
     boardId: string,
     threadId: string,
@@ -277,13 +286,20 @@ export function createForumReplyGenerationAdapter(forumStore: {
       const targetReplies =
         thread.versions.find(version => version.id === context.config.versionId)?.replies || thread.replies;
       const materialized = materializeForumReplies(targetReplies, result.replies, context.source);
-      const createdReplies = persistForumReplyDrafts(
-        forumStore.createReply,
-        context.config.boardId,
-        context.config.threadId,
-        materialized.replies,
-        context.config.versionId,
-      );
+      const createdReplies = forumStore.appendReplies
+        ? forumStore.appendReplies(
+            context.config.boardId,
+            context.config.threadId,
+            materialized.replies,
+            context.config.versionId,
+          )
+        : persistForumReplyDrafts(
+            forumStore.createReply,
+            context.config.boardId,
+            context.config.threadId,
+            materialized.replies,
+            context.config.versionId,
+          );
 
       return {
         conversionWarnings: materialized.warnings,

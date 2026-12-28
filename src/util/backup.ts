@@ -540,12 +540,18 @@ function sanitizeSettingsForJsonBackup(rawSettings: unknown) {
   return parsed;
 }
 
-export async function hydrateChatDomainsForBackupExport(targetScopeKeys?: readonly string[]) {
+export async function hydrateChatDomainsForBackupExport(
+  targetScopeKeys?: readonly string[],
+  options?: {
+    onFileError?: (detail: { error: unknown; field: string; path: string; scopeKey: string }) => void;
+    tolerateMissingFiles?: boolean;
+  },
+) {
   const registeredDomains = getRegisteredPhoneBackupDomains();
   const hydrated: Record<string, unknown> = {};
   for (const domain of registeredDomains) {
     if (domain.scope !== 'chat' || !domain.field) continue;
-    hydrated[domain.key] = await hydrateChatScopedEnvelopeForExport(domain.field, targetScopeKeys);
+    hydrated[domain.key] = await hydrateChatScopedEnvelopeForExport(domain.field, targetScopeKeys, options);
   }
   return hydrated;
 }
@@ -615,8 +621,11 @@ export function buildPhoneBackup(
   });
 }
 
-export async function buildHydratedPhoneBackup() {
-  const hydratedDomains = await hydrateChatDomainsForBackupExport();
+export async function buildHydratedPhoneBackup(options?: {
+  onFileError?: (detail: { error: unknown; field: string; path: string; scopeKey: string }) => void;
+  tolerateMissingFiles?: boolean;
+}) {
+  const hydratedDomains = await hydrateChatDomainsForBackupExport(undefined, options);
   return buildPhoneBackup({ hydratedDomains });
 }
 

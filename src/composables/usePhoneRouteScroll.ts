@@ -14,14 +14,43 @@ export function usePhoneRouteScroll(options: {
   const { currentRoute, mountedAppId, screenEl } = options;
   const routeScrollSnapshots = new WeakMap<PhoneRoute, RouteScrollSnapshot>();
   let routeScrollRestoreSequence = 0;
+  const nonScrollableTags = new Set([
+    'A',
+    'B',
+    'BR',
+    'BUTTON',
+    'CODE',
+    'EM',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'HEADER',
+    'HR',
+    'I',
+    'IMG',
+    'INPUT',
+    'LABEL',
+    'OPTION',
+    'P',
+    'PATH',
+    'SMALL',
+    'SPAN',
+    'STRONG',
+    'SVG',
+  ]);
 
   function getRouteScrollRegions(screen: HTMLElement) {
-    return [...screen.querySelectorAll<HTMLElement>('*')].filter(element => {
-      if (element === screen || element.clientHeight <= 0 || element.scrollHeight <= element.clientHeight + 1)
-        return false;
+    const regions: HTMLElement[] = [];
+    const elements = screen.querySelectorAll<HTMLElement>('*');
+    for (let index = 0; index < elements.length; index += 1) {
+      const element = elements[index]!;
+      if (element === screen || nonScrollableTags.has(element.tagName)) continue;
+      if (element.clientHeight <= 0 || element.scrollHeight <= element.clientHeight + 1) continue;
       const overflowY = getComputedStyle(element).overflowY;
-      return overflowY === 'auto' || overflowY === 'scroll';
-    });
+      if (overflowY === 'auto' || overflowY === 'scroll') regions.push(element);
+    }
+    return regions;
   }
 
   function captureRouteScroll(screen: HTMLElement): RouteScrollSnapshot {
@@ -50,6 +79,7 @@ export function usePhoneRouteScroll(options: {
     if (sequence !== routeScrollRestoreSequence || !screenEl.value) return;
     const snapshot = routeScrollSnapshots.get(nextRoute);
     restoreRouteScroll(screenEl.value, snapshot);
+    if (!snapshot || (!snapshot.screenTop && !snapshot.regions.some(top => top > 0))) return;
     window.setTimeout(() => {
       if (sequence !== routeScrollRestoreSequence || !screenEl.value) return;
       restoreRouteScroll(screenEl.value, snapshot);

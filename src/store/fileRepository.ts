@@ -43,6 +43,10 @@ const DEFAULT_MANIFEST_PATH = 'user/files/phone-file-repository-manifest.json';
 const AUTO_INTERVAL_MS = 5 * 60 * 1000;
 const AUTO_INITIAL_DELAY_MS = 60 * 1000;
 const AUTO_RETRY_MS = 30 * 1000;
+const AUTO_POST_GENERATION_COOLDOWN_MS = 90 * 1000;
+const AUTO_FAILURE_BACKOFF_MS = [2 * 60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000, 30 * 60 * 1000];
+const BASE64_YIELD_BYTES = 256 * 1024;
+const BASE64_CHUNK_BYTES = 3 * 16384;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -85,21 +89,44 @@ function normalizeSettings(value: unknown): FileRepositorySettings {
   } as FileRepositorySettings;
 }
 
-function bytesToBase64(bytes: Uint8Array) {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+function yieldToMainThread(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      window.setTimeout(resolve, 0);
+      return;
+    }
+    setTimeout(resolve, 0);
+  });
+}
+
+async function bytesToBase64Async(bytes: Uint8Array) {
+  const parts: string[] = [];
+  let processedSinceYield = 0;
+  for (let index = 0; index < bytes.length; index += BASE64_CHUNK_BYTES) {
+    const slice = bytes.subarray(index, Math.min(index + BASE64_CHUNK_BYTES, bytes.length));
+    let binary = '';
+    for (let inner = 0; inner < slice.length; inner += 0x4000) {
+      binary += String.fromCharCode(...slice.subarray(inner, Math.min(inner + 0x4000, slice.length)));
+    }
+    parts.push(btoa(binary));
+    processedSinceYield += slice.length;
+    if (processedSinceYield >= BASE64_YIELD_BYTES && index + BASE64_CHUNK_BYTES < bytes.length) {
+      processedSinceYield = 0;
+      await yieldToMainThread();
+    }
   }
-  return btoa(binary);
+  return parts.join('');
 }
 
 async function uploadJson(name: string, value: unknown) {
-  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+  if (!serialized || !serialized.length) throw new Error('文件仓库写入内容为空，已中止上传');
+  const bytes = new TextEncoder().encode(serialized);
+  const encoded = await bytesToBase64Async(bytes);
   const response = await fetch('/api/files/upload', {
     method: 'POST',
     headers: getRequestHeaders(),
-    body: JSON.stringify({ data: bytesToBase64(bytes), name }),
+    body: JSON.stringify({ data: encoded, name }),
   });
   if (!response.ok) throw new Error(`文件仓库写入失败：HTTP ${response.status}`);
   const result = await response.json();
@@ -119,7 +146,9 @@ async function deleteFile(path: string) {
 async function readJson(path: string) {
   const response = await fetch(`/${normalizePath(path)}`, { cache: 'no-store' });
   if (!response.ok) throw new Error(`仓库文件读取失败：HTTP ${response.status}`);
-  return response.json() as Promise<unknown>;
+  const text = await response.text();
+  if (!text.trim()) throw new Error('仓库文件为空（0 字节），可能在上次写入中断时受损');
+  return JSON.parse(text) as unknown;
 }
 
 async function checksumText(value: string) {
@@ -172,7 +201,10 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
   let initialTimer: ReturnType<typeof window.setTimeout> | null = null;
   let idleHandle: IdleTaskHandle | null = null;
   let nativeGenerationBusy = false;
+  let lastGenerationEndedAt = 0;
+  let consecutiveAutoFailures = 0;
   let generationEventStops: Array<{ stop: () => void }> = [];
+  let stopTaskRunningWatch: (() => void) | null = null;
   let lastSnapshotReferences: Map<string, unknown> | null = null;
 
   async function syncNativeGenerationBusy() {
@@ -270,26 +302,35 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       await initialize();
       const snapshotReferences = captureTrackedDataReferences();
       const presetStore = usePluginPresetStore();
-      const backup = await buildHydratedPhoneBackup();
+      const skippedFiles: string[] = [];
+      const backup = await buildHydratedPhoneBackup(
+        force
+          ? undefined
+          : {
+              tolerateMissingFiles: true,
+              onFileError: detail => {
+                skippedFiles.push(detail.path);
+              },
+            },
+      );
       const pluginPresets = await presetStore.exportBackupRecords();
-      const checksum = await checksumText(JSON.stringify({ data: backup.data, pluginPresets }));
+      if (!force) await yieldToMainThread();
+      const dataJson = JSON.stringify(backup.data);
+      const pluginPresetsJson = JSON.stringify(pluginPresets);
+      const checksum = await checksumText(`{"data":${dataJson},"pluginPresets":${pluginPresetsJson}}`);
       const latest = snapshots.value[0];
       if (!force && latest?.checksum === checksum) {
         lastSnapshotReferences = snapshotReferences;
+        consecutiveAutoFailures = 0;
         return latest;
       }
 
+      if (!force) await yieldToMainThread();
       const id = snapshotId();
       const createdAt = new Date().toISOString();
-      const payload: FileRepositorySnapshotPayload = {
-        backup,
-        checksum,
-        createdAt,
-        pluginPresets,
-        reason,
-        repositorySchemaVersion: 1,
-      };
-      const uploaded = await uploadJson(`phone-repository-${id}.json`, payload);
+      const backupShellJson = `{"backupKind":${JSON.stringify(backup.backupKind)},"data":${dataJson},"exportedAt":${JSON.stringify(backup.exportedAt)},"schemaVersion":${JSON.stringify(backup.schemaVersion)}}`;
+      const payloadJson = `{"backup":${backupShellJson},"checksum":${JSON.stringify(checksum)},"createdAt":${JSON.stringify(createdAt)},"pluginPresets":${pluginPresetsJson},"reason":${JSON.stringify(reason)},"repositorySchemaVersion":1}`;
+      const uploaded = await uploadJson(`phone-repository-${id}.json`, payloadJson);
       const snapshot: FileRepositorySnapshot = {
         checksum,
         createdAt,
@@ -303,6 +344,10 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       await saveManifest();
       await pruneSnapshots();
       lastSnapshotReferences = snapshotReferences;
+      consecutiveAutoFailures = 0;
+      if (skippedFiles.length) {
+        lastError.value = `自动快照已跳过 ${skippedFiles.length} 个缺失的旧独立文件（例如 ${skippedFiles[0]}），其余数据已正常备份`;
+      }
       return snapshot;
     } catch (error) {
       lastError.value = error instanceof Error ? error.message : String(error);
@@ -411,43 +456,65 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
         void syncNativeGenerationBusy();
       }),
       onTavernEvent('GENERATION_ENDED', () => {
+        lastGenerationEndedAt = Date.now();
         void syncNativeGenerationBusy();
       }),
       onTavernEvent('GENERATION_STOPPED', () => {
+        lastGenerationEndedAt = Date.now();
         void syncNativeGenerationBusy();
       }),
       onTavernEvent('CHAT_CHANGED', () => {
         void syncNativeGenerationBusy();
       }),
     ];
+    stopTaskRunningWatch = watch(
+      () => generationTasks.hasRunningTasks,
+      (running, wasRunning) => {
+        if (wasRunning && !running) lastGenerationEndedAt = Date.now();
+      },
+    );
 
-    const scheduleRetry = () => {
+    const scheduleRetry = (delayMs = AUTO_RETRY_MS) => {
       if (initialTimer !== null) return;
       initialTimer = window.setTimeout(() => {
         initialTimer = null;
         scheduleSnapshot();
-      }, AUTO_RETRY_MS);
+      }, delayMs);
     };
 
     const scheduleSnapshot = () => {
       if (!settings.value.autoEnabled || document.visibilityState === 'hidden' || idleHandle !== null) return;
       if (generationIsActive()) {
-        scheduleRetry();
+        lastGenerationEndedAt = Date.now();
+        scheduleRetry(AUTO_POST_GENERATION_COOLDOWN_MS);
+        return;
+      }
+      const remainingCooldown = AUTO_POST_GENERATION_COOLDOWN_MS - (Date.now() - lastGenerationEndedAt);
+      if (lastGenerationEndedAt > 0 && remainingCooldown > 0) {
+        scheduleRetry(remainingCooldown);
         return;
       }
       if (!trackedDataChanged()) return;
       idleHandle = scheduleIdleTask(() => {
         idleHandle = null;
         if (generationIsActive()) {
-          scheduleRetry();
+          lastGenerationEndedAt = Date.now();
+          scheduleRetry(AUTO_POST_GENERATION_COOLDOWN_MS);
           return;
         }
         if (!trackedDataChanged()) return;
         void createSnapshot('自动快照', false)
           .then(snapshot => {
             if (!snapshot) scheduleRetry();
+            else consecutiveAutoFailures = 0;
           })
-          .catch(() => scheduleRetry());
+          .catch(() => {
+            const delay =
+              AUTO_FAILURE_BACKOFF_MS[Math.min(consecutiveAutoFailures, AUTO_FAILURE_BACKOFF_MS.length - 1)] ??
+              AUTO_FAILURE_BACKOFF_MS[AUTO_FAILURE_BACKOFF_MS.length - 1]!;
+            consecutiveAutoFailures += 1;
+            scheduleRetry(delay);
+          });
       }, 10000);
     };
 
@@ -468,6 +535,8 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
     nativeGenerationBusy = false;
     generationEventStops.forEach(stop => stop.stop());
     generationEventStops = [];
+    stopTaskRunningWatch?.();
+    stopTaskRunningWatch = null;
   }
 
   return {

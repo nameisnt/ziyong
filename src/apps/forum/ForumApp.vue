@@ -107,7 +107,7 @@
       :board-options="boardSelectionOptions"
       :board-type-options="boardTypeOptions"
       :capture="captureForumThreadPrompt"
-      :capture-reset-key="forumPromptPreview"
+      :capture-reset-key="forumCaptureResetKey"
       :custom-board-id="CUSTOM_BOARD_ID"
       :custom-board-type-id="CUSTOM_BOARD_TYPE_ID"
       :generation-state="threadGenerationState"
@@ -127,7 +127,7 @@
       v-model:references="selectedReferences"
       v-model:source-mode="generationSourceMode"
       :capture="captureForumReplyPrompt"
-      :capture-reset-key="forumPromptPreview"
+      :capture-reset-key="forumCaptureResetKey"
       :generation-state="replyGenerationState"
       @cancel="phone.goBack()"
       @generate="runReplyGeneration"
@@ -203,7 +203,7 @@ import { useFailedDraftRegeneration } from '@/composables/useFailedDraftRegenera
 import { useGenerationReplaySession } from '@/composables/useGenerationReplaySession';
 import type { ForumThreadGenerateConfig } from '@/core/forumGeneration';
 import { getRegisteredPhoneGenerationAdapter } from '@/core/appRegistry';
-import { buildGenerationPreview, captureGenerationPrompt } from '@/core/generationService';
+import { captureGenerationPrompt } from '@/core/generationService';
 import { resolveForumTypeName, useForumStore } from '@/store/forum';
 import { usePhoneStore } from '@/store/phone';
 import { usePromptStore } from '@/store/prompts';
@@ -490,61 +490,63 @@ const { removeFailedDraft, reparseFailedDraft } = useForumFailedDraftRepair({
   },
 });
 const formattedReferences = computed(() => formatGenerationReferences(selectedReferences.value));
-const forumPromptPreview = computed(() => {
-  try {
-    if (route.value.page === 'generate-replies') {
-      const boardId = route.value.params?.boardId || activeBoard.value?.id;
-      const threadId = route.value.params?.threadId || activeThread.value?.id;
-      if (!boardId || !threadId || !activeThread.value) return '未选择帖子';
-      return buildGenerationPreview(
-        forumReplyGenerationAdapter,
-        {
-          appPrompt: prompts.specialPrompts.forumReplies,
-          boardId,
-          outputFormat: buildRepliesOutputFormat(),
-          threadContext: buildReplyThreadContext(viewedForumThread.value || activeThread.value),
-          threadId,
-          userRequirement: replyGenerationDraft.userRequirement,
-          versionId: viewedForumVersionId.value,
-        },
-        {
-          generationDefaults: {
-            resultMode: settings.value.generation.resultMode,
-            stream: settings.value.generation.stream,
-            tavernPresetName: settings.value.generation.tavernPresetName,
-          },
-          references: formattedReferences.value,
-          source: {
-            fromStartEnd: replyGenerationDraft.fromStartEnd,
-            mode: settings.value.generation.sourceMode,
-            rangeText: replyGenerationDraft.rangeText,
-            recentCount: replyGenerationDraft.recentCount,
-            singleMessageId: replyGenerationDraft.singleMessageId,
-          },
-          textProvider: settings.value.textProvider,
-        },
-      ).text;
-    }
-
-    return buildGenerationPreview(forumThreadGenerationAdapter, buildThreadGenerationConfig(), {
-      generationDefaults: {
-        resultMode: settings.value.generation.resultMode,
-        stream: settings.value.generation.stream,
-        tavernPresetName: settings.value.generation.tavernPresetName,
-      },
-      references: formattedReferences.value,
-      source: {
-        fromStartEnd: threadGenerationDraft.fromStartEnd,
-        mode: settings.value.generation.sourceMode,
-        rangeText: threadGenerationDraft.rangeText,
-        recentCount: threadGenerationDraft.recentCount,
-        singleMessageId: threadGenerationDraft.singleMessageId,
-      },
-      textProvider: settings.value.textProvider,
-    }).text;
-  } catch (error) {
-    return error instanceof Error ? error.message : '无法生成提示词预览';
+const forumCaptureResetKey = computed(() => {
+  const generation = settings.value.generation;
+  const provider = settings.value.textProvider;
+  const referenceKey = selectedReferences.value.map(item => `${item.id}:${item.sourcePath.join('/')}`).join('|');
+  if (route.value.page === 'generate-replies') {
+    const boardId = route.value.params?.boardId || activeBoard.value?.id || '';
+    const threadId = route.value.params?.threadId || activeThread.value?.id || '';
+    const repliesCount = (viewedForumVersion.value?.replies ?? activeThread.value?.replies ?? []).length;
+    return JSON.stringify([
+      'generate-replies',
+      boardId,
+      threadId,
+      viewedForumVersionId.value,
+      activeThread.value?.updatedAt || '',
+      repliesCount,
+      prompts.specialPrompts.forumReplies,
+      buildRepliesOutputFormat(),
+      replyGenerationDraft.userRequirement,
+      replyGenerationDraft.fromStartEnd,
+      replyGenerationDraft.rangeText,
+      replyGenerationDraft.recentCount,
+      replyGenerationDraft.singleMessageId,
+      generation.resultMode,
+      generation.stream,
+      generation.tavernPresetName,
+      generation.sourceMode,
+      provider.mode,
+      provider.activeExternalProfileId,
+      referenceKey,
+    ]);
   }
+  const board = threadGenerationBoard.value;
+  return JSON.stringify([
+    'generate-thread',
+    board?.id || '',
+    board?.name || threadGenerationDraft.boardName,
+    threadGenerationDraft.boardNameMode,
+    threadGenerationDraft.boardTypeId,
+    threadGenerationDraft.boardTypePrompt,
+    forumThreadGenerationMode.value,
+    rewriteForumThread.value?.id || '',
+    rewriteForumVersion.value?.id || '',
+    prompts.appPrompts.forum,
+    buildThreadOutputFormat(),
+    threadGenerationDraft.userRequirement,
+    threadGenerationDraft.fromStartEnd,
+    threadGenerationDraft.rangeText,
+    threadGenerationDraft.recentCount,
+    threadGenerationDraft.singleMessageId,
+    generation.resultMode,
+    generation.stream,
+    generation.tavernPresetName,
+    generation.sourceMode,
+    provider.mode,
+    provider.activeExternalProfileId,
+    referenceKey,
+  ]);
 });
 
 function captureForumReplyPrompt() {
@@ -617,8 +619,9 @@ const filteredThreads = computed(() => {
     return rightLatestReplyAt.localeCompare(leftLatestReplyAt);
   });
 });
+const viewedRepliesSource = computed(() => viewedForumVersion.value?.replies ?? activeThread.value?.replies ?? []);
 const displayedReplies = computed(() =>
-  (viewedForumThread.value?.replies || []).map((reply, index) => ({
+  viewedRepliesSource.value.map((reply, index) => ({
     ...reply,
     floor: index + 1,
   })),

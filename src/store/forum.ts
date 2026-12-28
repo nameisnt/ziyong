@@ -134,7 +134,7 @@ export const useForumStore = defineStore('forum', () => {
       author: input.author.trim() || '匿名',
       content: input.content.trim(),
       favorite: Boolean(input.favorite),
-      replies: (input.replies || []).map(reply => ({ ...reply })),
+      replies: (input.replies || []).map(reply => markRaw({ ...reply })),
       generationRecord: input.generationRecord,
       generationReplay: input.generationReplay,
       activeVersionId: '',
@@ -318,34 +318,7 @@ export const useForumStore = defineStore('forum', () => {
       Partial<Pick<ForumReply, 'parentReplyId' | 'source'>>,
     versionId = '',
   ) {
-    const board = getBoard(boardId);
-    const thread = getThread(boardId, threadId);
-    if (!board || !thread) return null;
-    const timestamp = nowIso();
-    const reply: ForumReply = {
-      id: createId('forum_reply'),
-      author: input.author.trim() || '匿名',
-      content: input.content.trim(),
-      isOriginalPoster: input.isOriginalPoster,
-      parentReplyId: input.parentReplyId?.trim() || undefined,
-      source: input.source,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
-    const version = versionId ? thread.versions.find(item => item.id === versionId) : null;
-    if (version) {
-      version.replies = [...version.replies, reply];
-      if (version.id === thread.activeVersionId) thread.replies = version.replies.map(item => ({ ...item }));
-    } else {
-      thread.replies = [...thread.replies, reply];
-      const activeVersion = thread.versions.find(item => item.id === thread.activeVersionId);
-      if (activeVersion) activeVersion.replies = thread.replies.map(item => ({ ...item }));
-    }
-    if (!version || version.id === thread.activeVersionId) {
-      thread.updatedAt = timestamp;
-      board.updatedAt = timestamp;
-    }
-    return reply;
+    return appendReplies(boardId, threadId, [input], versionId)[0] ?? null;
   }
 
   function appendReplies(
@@ -357,11 +330,42 @@ export const useForumStore = defineStore('forum', () => {
     >,
     versionId = '',
   ) {
-    const createdReplies: ForumReply[] = [];
-    replies.forEach(reply => {
-      const created = createReply(boardId, threadId, reply, versionId);
-      if (created) createdReplies.push(created);
-    });
+    if (!replies.length) return [];
+    const board = getBoard(boardId);
+    const thread = getThread(boardId, threadId);
+    if (!board || !thread) return [];
+    const timestamp = nowIso();
+    const createdReplies: ForumReply[] = replies.map((input, index) =>
+      markRaw({
+        id: `${createId('forum_reply')}_${index}`,
+        author: input.author.trim() || '匿名',
+        content: input.content.trim(),
+        isOriginalPoster: input.isOriginalPoster,
+        parentReplyId: input.parentReplyId?.trim() || undefined,
+        source: input.source ? markRaw(input.source) : undefined,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    );
+    const version = versionId ? thread.versions.find(item => item.id === versionId) : null;
+    if (version) {
+      const nextReplies = [...version.replies, ...createdReplies];
+      version.replies = nextReplies;
+      if (version.id === thread.activeVersionId) {
+        thread.replies = nextReplies.map(item => markRaw({ ...item }));
+      }
+    } else {
+      const nextReplies = [...thread.replies, ...createdReplies];
+      thread.replies = nextReplies;
+      const activeVersion = thread.versions.find(item => item.id === thread.activeVersionId);
+      if (activeVersion) {
+        activeVersion.replies = nextReplies.map(item => markRaw({ ...item }));
+      }
+    }
+    if (!version || version.id === thread.activeVersionId) {
+      thread.updatedAt = timestamp;
+      board.updatedAt = timestamp;
+    }
     return createdReplies;
   }
 
@@ -377,20 +381,32 @@ export const useForumStore = defineStore('forum', () => {
     const reply = getReply(boardId, threadId, replyId, versionId);
     if (!board || !thread || !reply) return null;
     const timestamp = nowIso();
-    reply.author = input.author.trim() || reply.author;
-    reply.content = input.content.trim();
-    reply.isOriginalPoster = input.isOriginalPoster;
-    reply.parentReplyId = input.parentReplyId?.trim() || undefined;
-    reply.updatedAt = timestamp;
+    const updatedReply: ForumReply = markRaw({
+      ...reply,
+      author: input.author.trim() || reply.author,
+      content: input.content.trim(),
+      isOriginalPoster: input.isOriginalPoster,
+      parentReplyId: input.parentReplyId?.trim() || undefined,
+      updatedAt: timestamp,
+    });
     const version = versionId ? thread.versions.find(item => item.id === versionId) : null;
-    if (version?.id === thread.activeVersionId) thread.replies = version.replies.map(item => ({ ...item }));
-    if (!version || version.id === thread.activeVersionId) {
+    if (version) {
+      const nextReplies = version.replies.map(item => (item.id === replyId ? updatedReply : item));
+      version.replies = nextReplies;
+      if (version.id === thread.activeVersionId) {
+        thread.replies = nextReplies.map(item => markRaw({ ...item }));
+      }
+    } else {
+      const nextReplies = thread.replies.map(item => (item.id === replyId ? updatedReply : item));
+      thread.replies = nextReplies;
       const activeVersion = thread.versions.find(item => item.id === thread.activeVersionId);
-      if (!version && activeVersion) activeVersion.replies = thread.replies.map(item => ({ ...item }));
+      if (activeVersion) activeVersion.replies = nextReplies.map(item => markRaw({ ...item }));
+    }
+    if (!version || version.id === thread.activeVersionId) {
       thread.updatedAt = timestamp;
       board.updatedAt = timestamp;
     }
-    return reply;
+    return updatedReply;
   }
 
   function deleteReply(boardId: string, threadId: string, replyId: string, versionId = '') {
@@ -406,14 +422,14 @@ export const useForumStore = defineStore('forum', () => {
     ]);
     const nextReplies = replies
       .filter(reply => reply.id !== replyId)
-      .map(reply => (reply.parentReplyId === replyId ? { ...reply, parentReplyId: undefined } : reply));
+      .map(reply => (reply.parentReplyId === replyId ? markRaw({ ...reply, parentReplyId: undefined }) : reply));
     if (version) {
       version.replies = nextReplies;
-      if (version.id === thread.activeVersionId) thread.replies = nextReplies.map(reply => ({ ...reply }));
+      if (version.id === thread.activeVersionId) thread.replies = nextReplies.map(reply => markRaw({ ...reply }));
     } else {
       thread.replies = nextReplies;
       const activeVersion = thread.versions.find(item => item.id === thread.activeVersionId);
-      if (activeVersion) activeVersion.replies = nextReplies.map(reply => ({ ...reply }));
+      if (activeVersion) activeVersion.replies = nextReplies.map(reply => markRaw({ ...reply }));
     }
     if (!version || version.id === thread.activeVersionId) {
       thread.updatedAt = nowIso();

@@ -56,17 +56,41 @@ function domainSlugFromField(field: string) {
 export function buildChatScopeFileName(field: string, scopeKey: string) {
   const slug = domainSlugFromField(field);
   const hash = fnv1aHex(scopeKey);
-  const revision = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  return `phone-scope-${slug}-${hash}-${revision}.json`;
+  // 使用按「数据域 + 聊天哈希」固定的文件名并依赖酒馆 /api/files/upload 的原子写盘覆盖，
+  // 避免每次保存换随机后缀再删旧文件，在卡死/强退且 settings.json 尚未落盘时造成 404 断链。
+  return `phone-scope-${slug}-${hash}-v2.json`;
 }
 
-function bytesToBase64(bytes: Uint8Array) {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+const BASE64_YIELD_BYTES = 256 * 1024;
+const BASE64_CHUNK_BYTES = 3 * 16384;
+
+function yieldToMainThread(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      window.setTimeout(resolve, 0);
+      return;
+    }
+    setTimeout(resolve, 0);
+  });
+}
+
+async function bytesToBase64Async(bytes: Uint8Array) {
+  const parts: string[] = [];
+  let processedSinceYield = 0;
+  for (let index = 0; index < bytes.length; index += BASE64_CHUNK_BYTES) {
+    const slice = bytes.subarray(index, Math.min(index + BASE64_CHUNK_BYTES, bytes.length));
+    let binary = '';
+    for (let inner = 0; inner < slice.length; inner += 0x4000) {
+      binary += String.fromCharCode(...slice.subarray(inner, Math.min(inner + 0x4000, slice.length)));
+    }
+    parts.push(btoa(binary));
+    processedSinceYield += slice.length;
+    if (processedSinceYield >= BASE64_YIELD_BYTES && index + BASE64_CHUNK_BYTES < bytes.length) {
+      processedSinceYield = 0;
+      await yieldToMainThread();
+    }
   }
-  return btoa(binary);
+  return parts.join('');
 }
 
 export function isChatScopedFileEntry(value: unknown): value is ChatScopedFileEntry {
@@ -289,12 +313,13 @@ export async function uploadChatScopeFile(
   const serialized = JSON.stringify(encoded);
   const bytes = new TextEncoder().encode(serialized);
   const fileName = buildChatScopeFileName(field, scopeKey);
+  const encodedBase64 = await bytesToBase64Async(bytes);
   const response = await fetch('/api/files/upload', {
     method: 'POST',
     headers: getRequestHeaders(),
     body: JSON.stringify({
       name: fileName,
-      data: bytesToBase64(bytes),
+      data: encodedBase64,
     }),
   });
   if (!response.ok) {

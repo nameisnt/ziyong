@@ -6,6 +6,7 @@
       :raw="raw"
       raw-editable
       reasoning-editable
+      :render-markdown-enabled="action === 'thread'"
       :reparse-handler="reparseHandler"
       :save-label="saveLabel"
       :scan-enabled="action === 'thread'"
