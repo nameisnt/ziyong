@@ -26,6 +26,7 @@ function makeItem(input: {
   timeLabel?: string;
   title: string;
   updatedAt?: string;
+  versionId?: string;
 }): GenerationReferenceItem {
   return {
     cleanup: input.cleanup,
@@ -36,6 +37,7 @@ function makeItem(input: {
     timeLabel: input.timeLabel,
     title: input.title,
     updatedAt: input.updatedAt,
+    versionId: input.versionId,
   };
 }
 
@@ -95,6 +97,7 @@ export function createExtrasReferenceTree() {
               timeLabel: `第 ${chapter.chapterNumber} 章`,
               title: formatExtraChapterDisplayTitle(chapter, { includeChapterPrefix: true }),
               updatedAt: chapter.updatedAt,
+              versionId: chapter.activeVersionId,
             }),
           ),
         );
@@ -135,6 +138,7 @@ export function createDiaryReferenceTree() {
               timeLabel: entry.occurredAt,
               title: formatDiaryDisplayTitle(entry),
               updatedAt: entry.updatedAt,
+              versionId: entry.activeVersionId,
             }),
           ),
         ),
@@ -162,6 +166,7 @@ export function createLettersReferenceTree() {
               sourcePath: ['书信', book.title],
               title: entry.title,
               updatedAt: entry.updatedAt,
+              versionId: entry.activeVersionId,
             }),
           ),
         ),
@@ -195,6 +200,7 @@ export function createTheaterReferenceTree() {
               timeLabel: typeName,
               title: formatTheaterDisplayTitle(entry),
               updatedAt: entry.updatedAt,
+              versionId: entry.activeVersionId,
             }),
           ),
         ),
@@ -222,6 +228,7 @@ export function createSummaryReferenceTree() {
               timeLabel: entry.rangeLabel,
               title: entry.title,
               updatedAt: entry.updatedAt,
+              versionId: entry.activeVersionId,
             }),
           ),
         ),
@@ -251,6 +258,7 @@ export function createForumReferenceTree() {
                 sourcePath: ['论坛', board.name, displayThreadTitle],
                 title: '仅引用主题',
                 updatedAt: thread.updatedAt,
+                versionId: thread.activeVersionId,
               }),
             ),
             leaf(
@@ -270,6 +278,7 @@ export function createForumReferenceTree() {
                 sourcePath: ['论坛', board.name, displayThreadTitle],
                 title: `引用主题和全部回复（${thread.replies.length}）`,
                 updatedAt: thread.updatedAt,
+                versionId: thread.activeVersionId,
               }),
             ),
           ]);

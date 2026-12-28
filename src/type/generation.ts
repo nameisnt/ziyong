@@ -45,6 +45,7 @@ export const GenerationReplayReferenceSchema = z.object({
   timeLabel: z.string().optional(),
   title: z.string(),
   updatedAt: z.string().optional(),
+  versionId: z.string().optional(),
 });
 
 export const GenerationReplaySnapshotSchema = z.object({

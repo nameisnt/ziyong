@@ -17,7 +17,7 @@
       :previous-disabled="!previousId"
       :reasoning="viewedGenerationRecord?.reasoning"
       reasoning-editable
-      :references="viewedGenerationRecord?.replay?.references"
+      :references="viewedReferences"
       :source-label="viewedGenerationRecord?.replay?.source.label || viewedGenerationRecord?.sourceLabel"
       :title="displayTitle"
       :updated-at="chapter.updatedAt"
@@ -102,6 +102,11 @@ const viewedGenerationRecord = computed(
     props.versions.find(version => version.id === props.viewedVersionId)?.generationRecord ||
     props.chapter.generationRecords.at(-1),
 );
+const viewedReferences = computed(() => {
+  const replayRefs = viewedGenerationRecord.value?.replay?.references;
+  if (replayRefs?.length) return replayRefs;
+  return viewedGenerationRecord.value?.references;
+});
 const displayTitle = computed(() =>
   formatExtraChapterDisplayTitle(props.chapter, {
     generationRecord: viewedGenerationRecord.value,

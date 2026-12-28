@@ -9,6 +9,7 @@ export const ExtraChapterGenerationReferenceSchema = z.object({
   timeLabel: z.string().optional(),
   title: z.string(),
   updatedAt: z.string().optional(),
+  versionId: z.string().optional(),
 });
 export type ExtraChapterGenerationReference = z.infer<typeof ExtraChapterGenerationReferenceSchema>;
 

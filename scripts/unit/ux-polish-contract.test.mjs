@@ -27,12 +27,30 @@ const pickerHelpers = await loadTsModule('../../src/components/referencePickerHe
   '@/util/references': emptyStubUrl,
 });
 
+const storeStubUrl = `data:text/javascript;base64,${Buffer.from(
+  `export function useDiaryStore() { return { getEntry: () => null }; }
+export function useExtrasStore() { return { getChapter: () => null }; }
+export function useForumStore() { return { getThread: () => null }; }
+export function useLettersStore() { return { getEntry: () => null }; }
+export function usePhoneStore() { return {}; }
+export function useSummaryStore() { return { getEntry: () => null }; }
+export function useTheaterStore() { return { getEntry: () => null }; }`,
+  'utf8',
+).toString('base64')}`;
+
 const referenceNav = await loadTsModule('../../src/util/referenceNavigation.ts', {
   '@/components/referencePickerHelpers': `data:text/javascript;base64,${Buffer.from(
     'export function formatSelectedReferenceTitle(item) { return item.title; }',
     'utf8',
   ).toString('base64')}`,
-  '@/store/phone': `data:text/javascript;base64,${Buffer.from('export function usePhoneStore() { return {}; }', 'utf8').toString('base64')}`,
+  '@/store/diary': storeStubUrl,
+  '@/store/extras': storeStubUrl,
+  '@/store/forum': storeStubUrl,
+  '@/store/letters': storeStubUrl,
+  '@/store/phone': storeStubUrl,
+  '@/store/summary': storeStubUrl,
+  '@/store/theater': storeStubUrl,
+  '@/type/forum': emptyStubUrl,
   '@/type/generation': emptyStubUrl,
   '@/util/generationReplay': `data:text/javascript;base64,${Buffer.from(
     'export function resolveSavedGenerationReferences(refs) { return refs; }',
@@ -127,6 +145,98 @@ test('parseReferenceRouteTarget maps all content reference IDs to navigable rout
     params: { bookId: 'sb1', entryId: 's1' },
   });
   assert.equal(referenceNav.parseReferenceRouteTarget('unknown:abc'), null);
+});
+
+test('matchReferencedVersion resolves exact versionId and falls back to content/forum/title match for historical references', () => {
+  const chapterVersions = [
+    { id: 'v1', title: '旧版结局', content: '版本一的正文内容非常独特，用来测试精确匹配。' },
+    { id: 'v2', title: '新版结局', content: '版本二的正文内容已经重写。' },
+  ];
+
+  // 1. Exact versionId wins even when activeVersionId moved to v2
+  assert.deepEqual(
+    referenceNav.matchReferencedVersion(chapterVersions, 'v2', {
+      id: 'extras:b1:chapter:c1',
+      title: '新版结局',
+      content: '已改过的正文',
+      versionId: 'v1',
+    }),
+    {
+      deletedOriginalVersion: false,
+      totalVersions: 2,
+      versionId: 'v1',
+      versionIndex: 1,
+      versionTitle: '旧版结局',
+    },
+  );
+
+  // 2. Historical reference (no versionId) matches v1 by saved content even though activeVersionId is v2
+  assert.deepEqual(
+    referenceNav.matchReferencedVersion(chapterVersions, 'v2', {
+      id: 'extras:b1:chapter:c1',
+      title: '第 1 章 旧版结局',
+      content: '版本一的正文内容非常独特，用来测试精确匹配。',
+    }),
+    {
+      deletedOriginalVersion: false,
+      totalVersions: 2,
+      versionId: 'v1',
+      versionIndex: 1,
+      versionTitle: '旧版结局',
+    },
+  );
+
+  // 3. Historical forum :full reference still matches v1 after extra replies were appended to v1
+  const forumVersions = [
+    {
+      id: 'fv1',
+      author: '楼主A',
+      title: '原版热帖',
+      content: '这是第一版主楼正文。',
+      replies: [
+        { author: '路人1', content: '前排围观', isOriginalPoster: false },
+        { author: '路人2', content: '后来追加的新回复', isOriginalPoster: false },
+      ],
+    },
+    {
+      id: 'fv2',
+      author: '楼主A',
+      title: '重写热帖',
+      content: '这是第二版完全不同的主楼。',
+      replies: [],
+    },
+  ];
+  assert.equal(
+    referenceNav.matchReferencedVersion(
+      forumVersions,
+      'fv2',
+      {
+        id: 'forum:bd1:thread:t1:full',
+        sourcePath: ['论坛', '八卦', '原版热帖'],
+        title: '引用主题和全部回复（1）',
+        content: '帖子标题：原版热帖\n\n主楼作者：楼主A（楼主）\n\n这是第一版主楼正文。\n\n第 1 层 · 路人1\n\n前排围观',
+      },
+      { isForum: true },
+    )?.versionId,
+    'fv1',
+  );
+
+  // 4. Deleted versionId flags deletedOriginalVersion and falls back to activeVersionId
+  assert.deepEqual(
+    referenceNav.matchReferencedVersion(chapterVersions, 'v2', {
+      id: 'extras:b1:chapter:c1',
+      title: '已删除的版本',
+      content: '完全找不到的旧正文',
+      versionId: 'v_deleted',
+    }),
+    {
+      deletedOriginalVersion: true,
+      totalVersions: 2,
+      versionId: 'v2',
+      versionIndex: 2,
+      versionTitle: '新版结局',
+    },
+  );
 });
 
 test('searchHomeContentRecords ranks title matches ahead of body matches and caps results', () => {

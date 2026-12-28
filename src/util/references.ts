@@ -12,6 +12,7 @@ export type GenerationReferenceItem = {
   title: string;
   unavailable?: boolean;
   updatedAt?: string;
+  versionId?: string;
 };
 
 function normalizeContent(value: string) {
