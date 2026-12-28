@@ -19,6 +19,9 @@ import {
   deleteCachedChatScopeData,
   deleteChatScopeFile,
   flushAllChatScopeFileUploads,
+  freezeChatScopeFileForSnapshot,
+  isChatScopedFileEntry,
+  isRepositoryBlobPath,
   isScopeValueEffectivelyEmpty,
   normalizeScopeFilePath,
   setCachedChatScopeData,
@@ -257,6 +260,31 @@ async function externalizeStagedChatDomains(
       const existingPrevPaths = new Set(Object.values(prevFiles).map(item => normalizeScopeFilePath(item.path)));
       const nextScopeFiles: Record<string, ChatScopedFileEntry> = options.onlyScopeKey ? { ...prevFiles } : {};
       const nextInlineScopes: Record<string, unknown> = options.onlyScopeKey ? { ...previous.scopes } : {};
+      const rawIncomingFiles = isRecord((data as Record<string, unknown>).scopeFiles)
+        ? ((data as Record<string, unknown>).scopeFiles as Record<string, unknown>)
+        : {};
+      const incomingFileKeys = options.onlyScopeKey
+        ? Object.prototype.hasOwnProperty.call(rawIncomingFiles, options.onlyScopeKey)
+          ? [options.onlyScopeKey]
+          : []
+        : Object.keys(rawIncomingFiles);
+      let adoptedIndexedFiles = false;
+      for (const scopeKey of incomingFileKeys) {
+        if (Object.prototype.hasOwnProperty.call(data.scopes, scopeKey)) continue;
+        const entry = rawIncomingFiles[scopeKey];
+        if (!isChatScopedFileEntry(entry)) continue;
+        const normalizedPath = normalizeScopeFilePath(entry.path);
+        nextScopeFiles[scopeKey] = {
+          bytes: entry.bytes,
+          collections: Number(entry.collections) || 0,
+          items: Number(entry.items) || 0,
+          path: normalizedPath,
+          updatedAt: String(entry.updatedAt || ''),
+        };
+        delete nextInlineScopes[scopeKey];
+        cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
+        adoptedIndexedFiles = true;
+      }
       const keysToProcess = options.onlyScopeKey
         ? Object.prototype.hasOwnProperty.call(data.scopes, options.onlyScopeKey)
           ? [options.onlyScopeKey]
@@ -267,7 +295,7 @@ async function externalizeStagedChatDomains(
         const decoded = decodeScopePayload(data.scopes[scopeKey]);
         if (isScopeValueEffectivelyEmpty(decoded)) {
           const oldPath = prevFiles[scopeKey]?.path;
-          if (oldPath) supersededPaths.push(oldPath);
+          if (oldPath && !isRepositoryBlobPath(oldPath)) supersededPaths.push(oldPath);
           delete nextScopeFiles[scopeKey];
           delete nextInlineScopes[scopeKey];
           cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
@@ -279,7 +307,7 @@ async function externalizeStagedChatDomains(
             uploadedPaths.push(uploaded.path);
           }
           const oldPath = prevFiles[scopeKey]?.path;
-          if (oldPath && oldPath !== uploaded.path) supersededPaths.push(oldPath);
+          if (oldPath && oldPath !== uploaded.path && !isRepositoryBlobPath(oldPath)) supersededPaths.push(oldPath);
           nextScopeFiles[scopeKey] = uploaded;
           delete nextInlineScopes[scopeKey];
           cacheUpdates.push(() => setCachedChatScopeData(field, scopeKey, decoded, currentScopeKey, uploaded.path));
@@ -293,7 +321,10 @@ async function externalizeStagedChatDomains(
       if (!options.onlyScopeKey) {
         Object.entries(prevFiles).forEach(([scopeKey, fileEntry]) => {
           if (!Object.prototype.hasOwnProperty.call(nextScopeFiles, scopeKey)) {
-            supersededPaths.push(fileEntry.path);
+            // 恢复索引式快照或清理内容时绝不能误删文件仓库快照所引用的不可变数据块。
+            if (!adoptedIndexedFiles && !isRepositoryBlobPath(fileEntry.path)) {
+              supersededPaths.push(fileEntry.path);
+            }
             cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
           }
         });
@@ -634,6 +665,86 @@ export async function buildHydratedPhoneBackup(options?: {
 }) {
   const hydratedDomains = await hydrateChatDomainsForBackupExport(undefined, options);
   return buildPhoneBackup({ hydratedDomains });
+}
+
+export interface IndexedPhoneBackupResult {
+  backup: PhoneBackup;
+  blobPaths: string[];
+  coveredBytes: number;
+  mutableRefMap: Record<string, string>;
+}
+
+/**
+ * 面向文件仓库快照的轻量索引式增量备份：
+ * - 旧随机后缀文件与已有仓库 blob 直接按路径引用（0 读取、0 解码、0 内存）；
+ * - 仅对可变的 -v2.json 逐个按原始字节流冻结为去重不可变 blob；
+ * 避免把几十至上百 MB 的全量聊天独立文件解包进移动端内存导致 OOM 闪退。
+ */
+export async function buildIndexedPhoneBackup(options?: {
+  knownBlobPaths?: ReadonlySet<string>;
+  onFileError?: (detail: { error: unknown; field: string; path: string; scopeKey: string }) => void;
+  reusableMutableMap?: Readonly<Record<string, string>>;
+  tolerateMissingFiles?: boolean;
+}): Promise<IndexedPhoneBackupResult> {
+  flushPendingSettingsPersists();
+  flushPendingChatScopedDomains();
+  await flushAllChatScopeFileUploads();
+
+  const scopeKey = getCurrentChatScopeKey();
+  const registeredDomains = getRegisteredPhoneBackupDomains();
+  const indexedDomains: Record<string, unknown> = {};
+  const blobPathSet = new Set<string>();
+  const knownBlobs = new Set<string>(options?.knownBlobPaths ?? []);
+  const mutableRefMap: Record<string, string> = {};
+  let coveredBytes = 0;
+
+  for (const domain of registeredDomains) {
+    if (domain.scope !== 'chat' || !domain.field) continue;
+    const field = domain.field;
+    const envelope = readChatScopedEnvelope(field, scopeKey);
+    const inlineScopes: Record<string, unknown> = {};
+    for (const key of Object.keys(envelope.scopes)) {
+      const val = getEffectiveScopeDataSync(field, envelope, key);
+      if (typeof val !== 'undefined') inlineScopes[key] = klona(val);
+    }
+
+    const frozenScopeFiles: Record<string, ChatScopedFileEntry> = {};
+    for (const [key, fileEntry] of Object.entries(envelope.scopeFiles ?? {})) {
+      try {
+        const frozen = await freezeChatScopeFileForSnapshot(field, key, fileEntry, {
+          knownBlobPaths: knownBlobs,
+          reusableMutableMap: options?.reusableMutableMap,
+        });
+        frozenScopeFiles[key] = frozen.entry;
+        coveredBytes += frozen.entry.bytes;
+        if (frozen.blobPath) {
+          blobPathSet.add(frozen.blobPath);
+          knownBlobs.add(frozen.blobPath);
+          if (frozen.mutableCacheKey) mutableRefMap[frozen.mutableCacheKey] = frozen.blobPath;
+        }
+      } catch (error) {
+        options?.onFileError?.({ error, field, path: fileEntry.path, scopeKey: key });
+        if (!options?.tolerateMissingFiles) throw error;
+        console.warn(`[tavern-phone] Skipped unreadable scope file during indexed snapshot (${field}/${key}):`, error);
+      }
+    }
+
+    const hasFiles = Object.keys(frozenScopeFiles).length > 0;
+    indexedDomains[domain.key] = {
+      __chatScoped: true,
+      legacyScopeMigrations: { ...envelope.legacyScopeMigrations },
+      ...(hasFiles ? { scopeFiles: frozenScopeFiles, storageVersion: 2 as const } : {}),
+      scopes: inlineScopes,
+    } satisfies ChatScopedEnvelope;
+  }
+
+  const backup = buildPhoneBackup({ hydratedDomains: indexedDomains });
+  return {
+    backup,
+    blobPaths: [...blobPathSet],
+    coveredBytes,
+    mutableRefMap,
+  };
 }
 
 async function readAssociatedWorldbooks(backups: ChatFloorBackup[]) {

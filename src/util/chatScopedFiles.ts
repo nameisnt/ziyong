@@ -72,6 +72,124 @@ export function getCanonicalChatScopeFilePath(field: string, scopeKey: string) {
   return normalizeScopeFilePath(`user/files/${buildChatScopeFileName(field, scopeKey)}`);
 }
 
+export function isMutableCanonicalScopeFilePath(path: string) {
+  const normalized = normalizeScopeFilePath(path);
+  return /(?:^|\/)phone-scope-.+-[0-9a-f]{8}-v2\.json$/iu.test(normalized);
+}
+
+export function isRepositoryBlobPath(path: string) {
+  const normalized = normalizeScopeFilePath(path);
+  return /(?:^|\/)phone-repo-blob-.+\.json$/iu.test(normalized);
+}
+
+async function digestBytesHex(bytes: Uint8Array): Promise<string> {
+  if (globalThis.crypto?.subtle) {
+    const copy = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? (bytes.buffer as ArrayBuffer)
+      : bytes.slice().buffer;
+    const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', copy);
+    return [...new Uint8Array(hashBuffer)]
+      .slice(0, 8)
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let index = 0; index < bytes.length; index += 1) {
+    h1 ^= bytes[index]!;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= bytes[index]! ^ (index & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export interface FrozenScopeFileResult {
+  blobPath?: string;
+  entry: ChatScopedFileEntry;
+  mutableCacheKey?: string;
+  uploaded: boolean;
+}
+
+export async function freezeChatScopeFileForSnapshot(
+  field: string,
+  scopeKey: string,
+  entry: ChatScopedFileEntry,
+  options?: {
+    knownBlobPaths?: ReadonlySet<string>;
+    reusableMutableMap?: Readonly<Record<string, string>>;
+  },
+): Promise<FrozenScopeFileResult> {
+  const normalizedPath = normalizeScopeFilePath(entry.path);
+  if (!normalizedPath) throw new Error('聊天数据文件路径为空');
+
+  // 旧版随机后缀文件与已冻结的仓库 blob 本身就是不可变文件，直接索引引用即可，零读取、零拷贝、零内存。
+  if (!isMutableCanonicalScopeFilePath(normalizedPath)) {
+    return {
+      blobPath: isRepositoryBlobPath(normalizedPath) ? normalizedPath : undefined,
+      entry: { ...entry, path: normalizedPath },
+      uploaded: false,
+    };
+  }
+
+  const mutableCacheKey = `${normalizedPath}\0${entry.bytes}\0${entry.updatedAt}`;
+  const cachedBlob = options?.reusableMutableMap?.[mutableCacheKey];
+  if (cachedBlob && options?.knownBlobPaths?.has(cachedBlob)) {
+    return {
+      blobPath: cachedBlob,
+      entry: { ...entry, path: cachedBlob },
+      mutableCacheKey,
+      uploaded: false,
+    };
+  }
+
+  // 可变 -v2.json 文件按原始压缩字节流逐个冻结，不做 JSON.parse / decode / stringify，峰值内存极低。
+  const response = await fetch(`/${normalizedPath}`, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new ScopeFileHttpError(`聊天数据文件读取失败（${normalizedPath}）：HTTP ${response.status}`, response.status);
+  }
+  let rawBytes: Uint8Array | null = new Uint8Array(await response.arrayBuffer());
+  const byteLength = rawBytes.byteLength;
+  if (!byteLength) {
+    throw new Error(`聊天数据文件为空（${normalizedPath}，0 字节）`);
+  }
+  const digest = await digestBytesHex(rawBytes);
+  const slug = domainSlugFromField(field);
+  const scopeHash = fnv1aHex(scopeKey);
+  const blobName = `phone-repo-blob-${slug}-${scopeHash}-${digest}.json`;
+  const expectedBlobPath = normalizeScopeFilePath(`user/files/${blobName}`);
+
+  if (options?.knownBlobPaths?.has(expectedBlobPath)) {
+    rawBytes = null;
+    return {
+      blobPath: expectedBlobPath,
+      entry: { ...entry, bytes: byteLength, path: expectedBlobPath },
+      mutableCacheKey,
+      uploaded: false,
+    };
+  }
+
+  const encodedBase64 = await bytesToBase64Async(rawBytes);
+  rawBytes = null;
+  await yieldToMainThread();
+  const uploadResponse = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: getRequestHeaders(),
+    body: `{"name":${JSON.stringify(blobName)},"data":"${encodedBase64}"}`,
+  });
+  if (!uploadResponse.ok) {
+    throw new Error(`快照数据块写入失败（${field}）：HTTP ${uploadResponse.status}`);
+  }
+  const result = (await uploadResponse.json().catch(() => ({}))) as { path?: string };
+  const blobPath = normalizeScopeFilePath(result.path || expectedBlobPath);
+  return {
+    blobPath,
+    entry: { ...entry, bytes: byteLength, path: blobPath },
+    mutableCacheKey,
+    uploaded: true,
+  };
+}
+
 const BASE64_YIELD_BYTES = 256 * 1024;
 const BASE64_CHUNK_BYTES = 3 * 16384;
 

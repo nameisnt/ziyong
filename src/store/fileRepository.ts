@@ -2,7 +2,8 @@ import type { PluginPresetRecord } from '@/apps/preset-manager/pluginPreset';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { usePluginPresetStore } from '@/store/pluginPresets';
 import { getEmbeddedPluginPresets, PhoneBackupSchema, type PhoneBackup } from '@/type/backup';
-import { applyPhoneBackup, buildHydratedPhoneBackup } from '@/util/backup';
+import { applyPhoneBackup, buildHydratedPhoneBackup, buildIndexedPhoneBackup } from '@/util/backup';
+import { canUseChatScopedFileApi, isRepositoryBlobPath, normalizeScopeFilePath } from '@/util/chatScopedFiles';
 import { cancelIdleTask, type IdleTaskHandle, scheduleIdleTask } from '@/util/idleTask';
 import { onTavernEvent } from '@/util/runtime';
 import { parsePrettified } from '@/util/zod';
@@ -13,9 +14,12 @@ import { extension_settings } from '@sillytavern/scripts/extensions';
 export const fileRepositoryField = 'sillytavern_phone_file_repository';
 
 export interface FileRepositorySnapshot {
+  blobPaths?: string[];
   checksum: string;
+  coveredBytes?: number;
   createdAt: string;
   id: string;
+  indexed?: boolean;
   path: string;
   protected: boolean;
   reason: string;
@@ -67,10 +71,20 @@ function normalizeSnapshot(value: unknown): FileRepositorySnapshot | null {
   const id = String(value.id || '').trim();
   const path = normalizePath(String(value.path || ''));
   if (!id || !path) return null;
+  const blobPaths = Array.isArray(value.blobPaths)
+    ? [...new Set(value.blobPaths.map(item => normalizePath(String(item || ''))).filter(Boolean))]
+    : undefined;
+  const coveredBytes =
+    typeof value.coveredBytes === 'number' && Number.isFinite(value.coveredBytes) && value.coveredBytes > 0
+      ? Math.round(value.coveredBytes)
+      : undefined;
   return {
+    ...(blobPaths?.length ? { blobPaths } : {}),
     checksum: String(value.checksum || ''),
+    ...(coveredBytes ? { coveredBytes } : {}),
     createdAt: String(value.createdAt || new Date(0).toISOString()),
     id,
+    ...(value.indexed === true ? { indexed: true } : {}),
     path,
     protected: value.protected === true,
     reason: String(value.reason || '自动快照'),
@@ -209,6 +223,7 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
   let generationEventStops: Array<{ stop: () => void }> = [];
   let stopTaskRunningWatch: (() => void) | null = null;
   let lastSnapshotReferences: Map<string, unknown> | null = null;
+  let reusableMutableMap: Record<string, string> = {};
 
   async function syncNativeGenerationBusy() {
     try {
@@ -285,6 +300,37 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
     }
   }
 
+  function collectAllKnownBlobPaths() {
+    const known = new Set<string>();
+    for (const snapshot of settings.value.snapshots) {
+      snapshot.blobPaths?.forEach(blob => known.add(normalizeScopeFilePath(blob)));
+    }
+    return known;
+  }
+
+  function collectLiveReferencedBlobPaths() {
+    const live = collectAllKnownBlobPaths();
+    for (const [key, value] of Object.entries(extension_settings)) {
+      if (!key.startsWith('sillytavern_phone') || !isRecord(value) || !isRecord(value.scopeFiles)) continue;
+      for (const entry of Object.values(value.scopeFiles)) {
+        if (!isRecord(entry) || typeof entry.path !== 'string') continue;
+        const normalized = normalizeScopeFilePath(entry.path);
+        if (isRepositoryBlobPath(normalized)) live.add(normalized);
+      }
+    }
+    return live;
+  }
+
+  async function cleanupUnreferencedBlobs(candidateBlobs: readonly string[]) {
+    if (!candidateBlobs.length) return;
+    const referenced = collectLiveReferencedBlobPaths();
+    const orphans = [...new Set(candidateBlobs.map(normalizeScopeFilePath))].filter(
+      blob => isRepositoryBlobPath(blob) && !referenced.has(blob),
+    );
+    if (!orphans.length) return;
+    await Promise.allSettled(orphans.map(blob => deleteFile(blob)));
+  }
+
   async function pruneSnapshots() {
     const unprotected = [...settings.value.snapshots]
       .filter(snapshot => !snapshot.protected)
@@ -292,9 +338,11 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
     const removable = unprotected.slice(settings.value.retention);
     if (!removable.length) return;
     const ids = new Set(removable.map(snapshot => snapshot.id));
+    const candidateBlobs = removable.flatMap(snapshot => snapshot.blobPaths ?? []);
     settings.value.snapshots = settings.value.snapshots.filter(snapshot => !ids.has(snapshot.id));
     await saveManifest();
     await Promise.allSettled(removable.map(snapshot => deleteFile(snapshot.path)));
+    await cleanupUnreferencedBlobs(candidateBlobs);
   }
 
   async function createSnapshot(reason = '手动快照', force = true) {
@@ -306,17 +354,39 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       const snapshotReferences = captureTrackedDataReferences();
       const presetStore = usePluginPresetStore();
       const skippedFiles: string[] = [];
+      const knownBlobPaths = collectAllKnownBlobPaths();
+      let blobPaths: string[] = [];
+      let coveredBytes = 0;
+      let indexed = false;
       let dataJson: string | null = null;
       let pluginPresetsJson: string | null = null;
       let backupMeta: { backupKind: PhoneBackup['backupKind']; exportedAt: string; schemaVersion: PhoneBackup['schemaVersion'] };
       {
-        // 在独立作用域内完成序列化后立即脱离大对象树引用，减轻移动端快照峰值内存压力。
-        const backup = await buildHydratedPhoneBackup({
-          tolerateMissingFiles: true,
-          onFileError: detail => {
-            skippedFiles.push(detail.path);
-          },
-        });
+        // 支持独立文件 API 时优先走轻量索引式增量快照（零全量解包、避免大库手机 OOM 闪退）。
+        let backup: PhoneBackup;
+        if (canUseChatScopedFileApi()) {
+          const indexedResult = await buildIndexedPhoneBackup({
+            knownBlobPaths,
+            reusableMutableMap,
+            tolerateMissingFiles: true,
+            onFileError: detail => {
+              skippedFiles.push(detail.path);
+            },
+          });
+          backup = indexedResult.backup;
+          blobPaths = indexedResult.blobPaths;
+          coveredBytes = indexedResult.coveredBytes;
+          indexed = true;
+          reusableMutableMap = { ...reusableMutableMap, ...indexedResult.mutableRefMap };
+        } else {
+          const hydratedBackup = await buildHydratedPhoneBackup({
+            tolerateMissingFiles: true,
+            onFileError: detail => {
+              skippedFiles.push(detail.path);
+            },
+          });
+          backup = hydratedBackup;
+        }
         const pluginPresets = await presetStore.exportBackupRecords();
         await yieldToMainThread();
         dataJson = JSON.stringify(backup.data);
@@ -347,9 +417,12 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       const uploaded = await uploadJson(`phone-repository-${id}.json`, payloadJson);
       payloadJson = null;
       const snapshot: FileRepositorySnapshot = {
+        ...(blobPaths.length ? { blobPaths } : {}),
         checksum,
+        ...(coveredBytes > 0 ? { coveredBytes } : {}),
         createdAt,
         id,
+        ...(indexed ? { indexed: true } : {}),
         path: uploaded.path,
         protected: false,
         reason,
@@ -408,6 +481,7 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
     settings.value.snapshots = settings.value.snapshots.filter(item => item.id !== id);
     await saveManifest();
     await deleteFile(snapshot.path);
+    await cleanupUnreferencedBlobs(snapshot.blobPaths ?? []);
   }
 
   async function setProtected(id: string, value: boolean) {

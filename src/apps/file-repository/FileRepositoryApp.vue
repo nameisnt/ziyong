@@ -5,7 +5,7 @@
         <div class="pc-repository-setting-row">
           <span>
             <strong>自动文件快照</strong>
-            <small>有变化时每两分钟保存一次</small>
+            <small>有变化时自动增量保存，仅复制变更文件</small>
           </span>
           <label class="pc-toggle" title="启用或关闭自动文件快照">
             <input :checked="repository.settings.autoEnabled" type="checkbox" @change="changeAutoEnabled" />
@@ -59,7 +59,14 @@
           <button type="button" @click="openSnapshot(snapshot.id)">
             <span>
               <strong>{{ formatDate(snapshot.createdAt) }}</strong>
-              <small>{{ snapshot.reason }} · {{ formatBytes(snapshot.size) }}</small>
+              <small>
+                {{ snapshot.reason }} ·
+                {{
+                  snapshot.coveredBytes
+                    ? `索引 ${formatBytes(snapshot.size)} · 覆盖 ${formatBytes(snapshot.coveredBytes)}`
+                    : formatBytes(snapshot.size)
+                }}
+              </small>
             </span>
             <i :class="snapshot.protected ? 'fa-solid fa-shield-halved' : 'fa-solid fa-chevron-right'"></i>
           </button>
@@ -91,7 +98,13 @@
             </div>
             <div>
               <dt>文件大小</dt>
-              <dd>{{ formatBytes(activeSnapshot.size) }}</dd>
+              <dd>
+                {{
+                  activeSnapshot.coveredBytes
+                    ? `${formatBytes(activeSnapshot.size)}（覆盖 ${formatBytes(activeSnapshot.coveredBytes)}）`
+                    : formatBytes(activeSnapshot.size)
+                }}
+              </dd>
             </div>
             <div>
               <dt>校验摘要</dt>
