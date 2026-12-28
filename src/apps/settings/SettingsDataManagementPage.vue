@@ -22,24 +22,49 @@
         <div v-if="!contentRows.length" class="pc-data-table-empty">暂无已保存内容</div>
       </div>
       <div class="pc-data-action-grid">
-        <button class="pc-soft-btn" type="button" title="导出手机配置、内容与插件预设" @click="downloadBackup">
+        <button
+          class="pc-soft-btn"
+          type="button"
+          :disabled="backupBusy"
+          title="导出手机配置、全部聊天文件与插件预设（多文件 ZIP 压缩包）"
+          @click="downloadBackup"
+        >
           导出全部
         </button>
-        <button class="pc-soft-btn" type="button" title="导出当前聊天创作内容" @click="downloadCurrentBackup">
+        <button
+          class="pc-soft-btn"
+          type="button"
+          :disabled="backupBusy"
+          title="导出当前聊天创作内容"
+          @click="downloadCurrentBackup"
+        >
           导出当前
         </button>
-        <button class="pc-soft-btn" type="button" title="导入到当前聊天" @click="openBackupImport('scope')">
+        <button
+          class="pc-soft-btn"
+          type="button"
+          :disabled="backupBusy"
+          title="支持直接导入 .zip 压缩包或旧版 .json 到当前聊天"
+          @click="openBackupImport('scope')"
+        >
           导入当前
         </button>
-        <button class="pc-soft-btn" type="button" title="完整恢复全部数据" @click="openBackupImport('full')">
+        <button
+          class="pc-soft-btn"
+          type="button"
+          :disabled="backupBusy"
+          title="支持直接导入 .zip 压缩包或旧版 .json 完整恢复"
+          @click="openBackupImport('full')"
+        >
           完整恢复
         </button>
       </div>
+      <span v-if="backupProgressText" class="pc-context-meta">{{ backupProgressText }}</span>
       <input
         ref="backupInputEl"
         class="pc-hidden-input"
         type="file"
-        accept="application/json,.json"
+        accept="application/zip,.zip,application/json,.json"
         @change="onBackupSelected"
       />
     </section>
@@ -169,6 +194,8 @@ const recovery = useRecoveryStore();
 const settingsStore = useSettingsStore();
 const backupInputEl = ref<HTMLInputElement | null>(null);
 const backupImportMode = ref<'full' | 'scope'>('scope');
+const backupBusy = ref(false);
+const backupProgressText = ref('');
 const cleanupBusy = ref(false);
 const statsRefreshTick = ref(0);
 const currentScopeKey = computed(() => getCurrentChatScopeKey());
@@ -220,19 +247,32 @@ function formatScopeOwner(ownerId: string) {
   return typeof name === 'string' && name.trim() ? name.trim() : ownerId;
 }
 async function downloadBackup() {
+  if (backupBusy.value) return;
+  backupBusy.value = true;
+  backupProgressText.value = '正在准备多文件 ZIP 备份…';
   try {
-    await downloadPhoneBackup();
-    toastr.success('已开始导出全部备份');
+    const result = await downloadPhoneBackup(progress => {
+      backupProgressText.value = `正在打包聊天数据文件（${progress.current}/${progress.total}）…`;
+    });
+    const skippedNote = result.skippedFiles.length ? `，跳过 ${result.skippedFiles.length} 个缺失旧文件` : '';
+    toastr.success(`已导出完整备份 ZIP（${result.fileCount} 个文件，${formatSize(result.size)}${skippedNote}）`);
   } catch (error) {
     reportFailure('导出完整备份', error);
+  } finally {
+    backupBusy.value = false;
+    backupProgressText.value = '';
   }
 }
 async function downloadCurrentBackup() {
+  if (backupBusy.value) return;
+  backupBusy.value = true;
   try {
     await downloadCurrentChatPhoneBackup();
     toastr.success('已开始导出当前聊天备份');
   } catch (error) {
     reportFailure('导出当前聊天备份', error);
+  } finally {
+    backupBusy.value = false;
   }
 }
 async function runLegacyInlineMigration() {
@@ -343,12 +383,15 @@ async function onBackupSelected(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
-  if (!file) return;
+  if (!file || backupBusy.value) return;
+  backupBusy.value = true;
+  backupProgressText.value = '正在读取备份清单…';
   try {
     const backup = await parsePhoneBackupFile(file);
     if (generationTasks.hasRunningTasks) return void toastr.warning('请先暂停正在运行的生成任务，再恢复备份');
     if (backupImportMode.value === 'full') {
       if (backup.backupKind === 'current-chat') throw new Error('这是一份当前聊天备份，只能使用“导入到当前聊天”');
+      backupProgressText.value = '';
       if (
         !(await phone.confirmNotice(
           `要完整恢复这份手机备份吗？\n${formatBackupImportPlan(planPhoneFullBackupImport(backup))}`,
@@ -356,13 +399,17 @@ async function onBackupSelected(event: Event) {
         ))
       )
         return;
-      await applyPhoneBackup(backup);
+      backupProgressText.value = '正在写入备份数据…';
+      await applyPhoneBackup(backup, progress => {
+        backupProgressText.value = `正在恢复聊天数据文件（${progress.current}/${progress.total}）…`;
+      });
       rehydrateImportedData();
       toastr.success('已完整恢复手机备份');
       return;
     }
     const options = listPhoneBackupScopeOptions(backup);
     if (!options.length) return void toastr.warning('这份备份里没有可导入的聊天创作内容');
+    backupProgressText.value = '';
     const option = await selectBackupScopeOption(options);
     if (!option) return void toastr.warning('没有选择有效的备份来源');
     const plan = planPhoneBackupScopeImport(backup, option.scopeKey);
@@ -373,11 +420,17 @@ async function onBackupSelected(event: Event) {
       ))
     )
       return;
-    await importPhoneBackupScopeToCurrentChat(backup, option.scopeKey);
+    backupProgressText.value = '正在导入聊天数据…';
+    await importPhoneBackupScopeToCurrentChat(backup, option.scopeKey, progress => {
+      backupProgressText.value = `正在导入聊天数据文件（${progress.current}/${progress.total}）…`;
+    });
     rehydrateImportedData();
     toastr.success('已导入到当前聊天');
   } catch (error) {
     reportFailure('导入备份', error);
+  } finally {
+    backupBusy.value = false;
+    backupProgressText.value = '';
   }
 }
 </script>

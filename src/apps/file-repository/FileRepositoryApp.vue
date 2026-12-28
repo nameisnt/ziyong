@@ -31,7 +31,13 @@
             <i :class="repository.busy ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-camera'"></i>
             <span>立即快照</span>
           </button>
-          <input ref="fileInput" hidden type="file" accept="application/json,.json" @change="importSnapshot" />
+          <input
+            ref="fileInput"
+            hidden
+            type="file"
+            accept="application/zip,.zip,application/json,.json"
+            @change="importSnapshot"
+          />
         </div>
       </article>
 

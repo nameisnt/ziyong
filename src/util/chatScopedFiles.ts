@@ -1,3 +1,4 @@
+import { createStreamingZipBuilder, openLazyZipArchive } from '@/util/backupZip';
 import { decodeScopePayload, encodeScopePayload } from '@/util/scopeStorageCodec';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { getRequestHeaders } from '@sillytavern/script';
@@ -79,7 +80,25 @@ export function isMutableCanonicalScopeFilePath(path: string) {
 
 export function isRepositoryBlobPath(path: string) {
   const normalized = normalizeScopeFilePath(path);
-  return /(?:^|\/)phone-repo-blob-.+\.json$/iu.test(normalized);
+  return /(?:^|\/)phone-repo-blob-.+\.(?:json|zip)$/iu.test(normalized);
+}
+
+function isZipMagic(bytes: Uint8Array) {
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04
+  );
+}
+
+async function extractScopeBytesIfZip(bytes: Uint8Array): Promise<Uint8Array> {
+  if (!isZipMagic(bytes)) return bytes;
+  const archive = await openLazyZipArchive(new Blob([bytes.slice()]));
+  const target = archive.has('scope.json') ? 'scope.json' : archive.listNames()[0];
+  if (!target) throw new Error('快照压缩数据块为空');
+  return archive.readEntryBytes(target);
 }
 
 async function digestBytesHex(bytes: Uint8Array): Promise<string> {
@@ -109,6 +128,52 @@ export interface FrozenScopeFileResult {
   entry: ChatScopedFileEntry;
   mutableCacheKey?: string;
   uploaded: boolean;
+}
+
+export async function uploadCompressedRepositoryBlob(
+  field: string,
+  scopeKey: string,
+  rawBytes: Uint8Array,
+  knownBlobPaths?: ReadonlySet<string>,
+): Promise<{ blobPath: string; compressedBytes: number; uploaded: boolean }> {
+  if (!canUseChatScopedFileApi()) {
+    throw new Error('当前环境不支持聊天作用域文件上传');
+  }
+  if (!rawBytes.byteLength) {
+    throw new Error(`快照数据块内容为空（${field}），已中止上传`);
+  }
+  const digest = await digestBytesHex(rawBytes);
+  const slug = domainSlugFromField(field);
+  const scopeHash = fnv1aHex(scopeKey);
+  const blobName = `phone-repo-blob-${slug}-${scopeHash}-${digest}.zip`;
+  const expectedBlobPath = normalizeScopeFilePath(`user/files/${blobName}`);
+
+  if (knownBlobPaths?.has(expectedBlobPath)) {
+    return { blobPath: expectedBlobPath, compressedBytes: 0, uploaded: false };
+  }
+
+  const builder = await createStreamingZipBuilder();
+  await builder.addFile('scope.json', rawBytes);
+  const zipBlob = await builder.finish();
+  let zipBytes: Uint8Array | null = new Uint8Array(await zipBlob.arrayBuffer());
+  const compressedBytes = zipBytes.byteLength;
+  const encodedBase64 = await bytesToBase64Async(zipBytes);
+  zipBytes = null;
+  await yieldToMainThread();
+  const uploadResponse = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: getRequestHeaders(),
+    body: `{"name":${JSON.stringify(blobName)},"data":"${encodedBase64}"}`,
+  });
+  if (!uploadResponse.ok) {
+    throw new Error(`快照数据块写入失败（${field}）：HTTP ${uploadResponse.status}`);
+  }
+  const result = (await uploadResponse.json().catch(() => ({}))) as { path?: string };
+  return {
+    blobPath: normalizeScopeFilePath(result.path || expectedBlobPath),
+    compressedBytes,
+    uploaded: true,
+  };
 }
 
 export async function freezeChatScopeFileForSnapshot(
@@ -143,7 +208,7 @@ export async function freezeChatScopeFileForSnapshot(
     };
   }
 
-  // 可变 -v2.json 文件按原始压缩字节流逐个冻结，不做 JSON.parse / decode / stringify，峰值内存极低。
+  // 可变 -v2.json 文件按原始压缩字节流逐个打包为去重 .zip 块，不做 JSON.parse / decode / stringify，省 70%+ 空间。
   const response = await fetch(`/${normalizedPath}`, { cache: 'no-store' });
   if (!response.ok) {
     throw new ScopeFileHttpError(`聊天数据文件读取失败（${normalizedPath}）：HTTP ${response.status}`, response.status);
@@ -153,40 +218,13 @@ export async function freezeChatScopeFileForSnapshot(
   if (!byteLength) {
     throw new Error(`聊天数据文件为空（${normalizedPath}，0 字节）`);
   }
-  const digest = await digestBytesHex(rawBytes);
-  const slug = domainSlugFromField(field);
-  const scopeHash = fnv1aHex(scopeKey);
-  const blobName = `phone-repo-blob-${slug}-${scopeHash}-${digest}.json`;
-  const expectedBlobPath = normalizeScopeFilePath(`user/files/${blobName}`);
-
-  if (options?.knownBlobPaths?.has(expectedBlobPath)) {
-    rawBytes = null;
-    return {
-      blobPath: expectedBlobPath,
-      entry: { ...entry, bytes: byteLength, path: expectedBlobPath },
-      mutableCacheKey,
-      uploaded: false,
-    };
-  }
-
-  const encodedBase64 = await bytesToBase64Async(rawBytes);
+  const { blobPath, uploaded } = await uploadCompressedRepositoryBlob(field, scopeKey, rawBytes, options?.knownBlobPaths);
   rawBytes = null;
-  await yieldToMainThread();
-  const uploadResponse = await fetch('/api/files/upload', {
-    method: 'POST',
-    headers: getRequestHeaders(),
-    body: `{"name":${JSON.stringify(blobName)},"data":"${encodedBase64}"}`,
-  });
-  if (!uploadResponse.ok) {
-    throw new Error(`快照数据块写入失败（${field}）：HTTP ${uploadResponse.status}`);
-  }
-  const result = (await uploadResponse.json().catch(() => ({}))) as { path?: string };
-  const blobPath = normalizeScopeFilePath(result.path || expectedBlobPath);
   return {
     blobPath,
     entry: { ...entry, bytes: byteLength, path: blobPath },
     mutableCacheKey,
-    uploaded: true,
+    uploaded,
   };
 }
 
@@ -499,6 +537,50 @@ export async function uploadChatScopeFile(
   return next;
 }
 
+export async function uploadRawChatScopeFileBytes(
+  field: string,
+  scopeKey: string,
+  rawBytes: Uint8Array,
+  meta: { collections: number; items: number; updatedAt?: string },
+): Promise<ChatScopedFileEntry> {
+  if (!canUseChatScopedFileApi()) {
+    throw new Error('当前环境不支持聊天作用域文件上传');
+  }
+  if (!rawBytes.byteLength) {
+    throw new Error(`聊天数据文件写入内容为空（${field}），已中止上传`);
+  }
+  const id = cacheId(field, scopeKey);
+  const previous = scopeUploadChains.get(id) ?? Promise.resolve();
+  const run = async (): Promise<ChatScopedFileEntry> => {
+    const fileName = buildChatScopeFileName(field, scopeKey);
+    const encodedBase64 = await bytesToBase64Async(rawBytes);
+    const response = await fetch('/api/files/upload', {
+      method: 'POST',
+      headers: getRequestHeaders(),
+      body: `{"name":${JSON.stringify(fileName)},"data":"${encodedBase64}"}`,
+    });
+    if (!response.ok) {
+      throw new Error(`聊天数据文件写入失败（${field}）：HTTP ${response.status}`);
+    }
+    const result = (await response.json().catch(() => ({}))) as { path?: string };
+    return {
+      bytes: rawBytes.byteLength,
+      collections: meta.collections,
+      items: meta.items,
+      path: normalizeScopeFilePath(result.path || `user/files/${fileName}`),
+      updatedAt: meta.updatedAt || new Date().toISOString(),
+    };
+  };
+  const next = previous.catch(() => undefined).then(run);
+  const tracked = next.finally(() => {
+    if (scopeUploadChains.get(id) === tracked) {
+      scopeUploadChains.delete(id);
+    }
+  });
+  scopeUploadChains.set(id, tracked);
+  return next;
+}
+
 class ScopeFileHttpError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -514,7 +596,12 @@ export async function readChatScopeFile(path: string): Promise<unknown> {
   if (!response.ok) {
     throw new ScopeFileHttpError(`聊天数据文件读取失败（${normalized}）：HTTP ${response.status}`, response.status);
   }
-  const text = await response.text();
+  const rawBytes = new Uint8Array(await response.arrayBuffer());
+  if (!rawBytes.byteLength) {
+    throw new Error(`聊天数据文件为空（${normalized}，0 字节）`);
+  }
+  const unpackedBytes = await extractScopeBytesIfZip(rawBytes);
+  const text = new TextDecoder('utf-8').decode(unpackedBytes).replace(/^\uFEFF/u, '');
   if (!text.trim()) {
     throw new Error(`聊天数据文件为空（${normalized}，0 字节）`);
   }
@@ -538,6 +625,42 @@ export async function readChatScopeFileWithFallback(
       try {
         const recovered = await readChatScopeFile(canonicalPath);
         return { data: recovered, recoveredFromCanonical: true, resolvedPath: canonicalPath };
+      } catch {
+        // 固定文件名也不存在时，保留最初指向路径的 404 报错便于排查。
+      }
+    }
+    throw error;
+  }
+}
+
+async function fetchRawScopeBytes(path: string): Promise<Uint8Array> {
+  const normalized = normalizeScopeFilePath(path);
+  if (!normalized) throw new Error('聊天数据文件路径为空');
+  const response = await fetch(`/${normalized}`, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new ScopeFileHttpError(`聊天数据文件读取失败（${normalized}）：HTTP ${response.status}`, response.status);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!bytes.byteLength) {
+    throw new Error(`聊天数据文件为空（${normalized}，0 字节）`);
+  }
+  return extractScopeBytesIfZip(bytes);
+}
+
+export async function readChatScopeFileRawBytesWithFallback(
+  field: string,
+  scopeKey: string,
+  path: string,
+): Promise<{ bytes: Uint8Array; resolvedPath: string }> {
+  const normalized = normalizeScopeFilePath(path);
+  try {
+    return { bytes: await fetchRawScopeBytes(normalized), resolvedPath: normalized };
+  } catch (error) {
+    const canonicalPath = getCanonicalChatScopeFilePath(field, scopeKey);
+    const is404 = error instanceof ScopeFileHttpError && error.status === 404;
+    if (is404 && canonicalPath && canonicalPath !== normalized) {
+      try {
+        return { bytes: await fetchRawScopeBytes(canonicalPath), resolvedPath: canonicalPath };
       } catch {
         // 固定文件名也不存在时，保留最初指向路径的 404 报错便于排查。
       }

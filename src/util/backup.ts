@@ -24,10 +24,14 @@ import {
   isRepositoryBlobPath,
   isScopeValueEffectivelyEmpty,
   normalizeScopeFilePath,
+  readChatScopeFileRawBytesWithFallback,
   setCachedChatScopeData,
+  summarizeChatScopePayload,
   uploadChatScopeFile,
+  uploadRawChatScopeFileBytes,
 } from '@/util/chatScopedFiles';
-import { decodeScopePayload } from '@/util/scopeStorageCodec';
+import { createStreamingZipBuilder, isZipBlob, openLazyZipArchive, type LazyZipArchive } from '@/util/backupZip';
+import { decodeScopePayload, encodeScopePayload } from '@/util/scopeStorageCodec';
 import {
   getEmbeddedPluginPresets,
   isFullPhoneBackup,
@@ -72,6 +76,39 @@ export interface PhoneBackupImportPlan {
   missingDomainLabels: string[];
   target: 'full' | 'current-chat';
   unknownDomainKeys: string[];
+}
+
+export interface PhoneBackupTransferProgress {
+  current: number;
+  phase: 'export' | 'restore';
+  total: number;
+}
+
+const backupZipArchives = new WeakMap<PhoneBackup, LazyZipArchive>();
+
+function backupZipScopeSlug(field: string) {
+  const stripped = field.replace(/^sillytavern_phone_/u, '');
+  const slug = stripped.replace(/[^a-zA-Z0-9_-]+/gu, '-').replace(/^-+|-+$/gu, '').toLowerCase();
+  return slug || 'scope';
+}
+
+function backupZipScopeHash(scopeKey: string) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < scopeKey.length; index += 1) {
+    hash ^= scopeKey.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function yieldToBackupMainThread(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      window.setTimeout(resolve, 0);
+      return;
+    }
+    setTimeout(resolve, 0);
+  });
 }
 
 const backupDomainLabels: Record<string, string> = {
@@ -237,13 +274,30 @@ interface ExternalizedStagedDomainsResult {
 
 async function externalizeStagedChatDomains(
   stagedDomains: StagedPhoneBackupDomainImport[],
-  options: { onlyScopeKey?: string } = {},
+  options: {
+    onProgress?: (progress: PhoneBackupTransferProgress) => void;
+    onlyScopeKey?: string;
+    zipArchive?: LazyZipArchive;
+  } = {},
 ): Promise<ExternalizedStagedDomainsResult> {
   const uploadedPaths: string[] = [];
   const supersededPaths: string[] = [];
   const cacheUpdates: Array<() => void> = [];
   const canUpload = canUseChatScopedFileApi();
   const currentScopeKey = getCurrentChatScopeKey();
+  const totalZipEntries = options.zipArchive
+    ? stagedDomains.reduce((sum, entry) => {
+        if (entry.domain.scope !== 'chat' || !entry.domain.field || !isChatScopedEnvelope(entry.data)) return sum;
+        const rawFiles = isRecord((entry.data as Record<string, unknown>).scopeFiles)
+          ? ((entry.data as Record<string, unknown>).scopeFiles as Record<string, unknown>)
+          : {};
+        if (options.onlyScopeKey) {
+          return sum + (Object.prototype.hasOwnProperty.call(rawFiles, options.onlyScopeKey) ? 1 : 0);
+        }
+        return sum + Object.keys(rawFiles).length;
+      }, 0)
+    : 0;
+  let processedZipEntries = 0;
 
   try {
     const nextDomains: StagedPhoneBackupDomainImport[] = [];
@@ -274,16 +328,67 @@ async function externalizeStagedChatDomains(
         const entry = rawIncomingFiles[scopeKey];
         if (!isChatScopedFileEntry(entry)) continue;
         const normalizedPath = normalizeScopeFilePath(entry.path);
-        nextScopeFiles[scopeKey] = {
-          bytes: entry.bytes,
-          collections: Number(entry.collections) || 0,
-          items: Number(entry.items) || 0,
-          path: normalizedPath,
-          updatedAt: String(entry.updatedAt || ''),
-        };
-        delete nextInlineScopes[scopeKey];
-        cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
-        adoptedIndexedFiles = true;
+        if (options.zipArchive) {
+          // 从 ZIP 压缩包按需单文件解压并逐个上传到独立文件，峰值内存仅占当前单文件大小。
+          const rawBytes = await options.zipArchive.readEntryBytes(normalizedPath);
+          const rawText = new TextDecoder('utf-8').decode(rawBytes).replace(/^\uFEFF/u, '');
+          const parsedJson = JSON.parse(rawText) as unknown;
+          const isEncodedV2 = isRecord(parsedJson) && parsedJson.formatVersion === 2 && isRecord(parsedJson.replayPool);
+          if (canUpload) {
+            const uploaded = isEncodedV2
+              ? await uploadRawChatScopeFileBytes(field, scopeKey, rawBytes, {
+                  collections: Number(entry.collections) || 0,
+                  items: Number(entry.items) || 0,
+                  updatedAt: String(entry.updatedAt || '') || undefined,
+                })
+              : await uploadChatScopeFile(field, scopeKey, decodeScopePayload(parsedJson));
+            if (!existingPrevPaths.has(normalizeScopeFilePath(uploaded.path))) {
+              uploadedPaths.push(uploaded.path);
+            }
+            const oldPath = prevFiles[scopeKey]?.path;
+            if (oldPath && oldPath !== uploaded.path && !isRepositoryBlobPath(oldPath)) supersededPaths.push(oldPath);
+            nextScopeFiles[scopeKey] = uploaded;
+            delete nextInlineScopes[scopeKey];
+            cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
+          } else {
+            const decoded = decodeScopePayload(parsedJson);
+            delete nextScopeFiles[scopeKey];
+            nextInlineScopes[scopeKey] = decoded;
+            cacheUpdates.push(() => setCachedChatScopeData(field, scopeKey, decoded, currentScopeKey));
+          }
+          processedZipEntries += 1;
+          options.onProgress?.({ current: processedZipEntries, phase: 'restore', total: totalZipEntries });
+          await yieldToBackupMainThread();
+        } else {
+          if (canUpload && isRepositoryBlobPath(normalizedPath) && normalizedPath.toLowerCase().endsWith('.zip')) {
+            // 恢复压缩快照块时将其解压写回活跃固定文件 -v2.json，保持日常读写零解压开销且不改动原快照块。
+            const { bytes } = await readChatScopeFileRawBytesWithFallback(field, scopeKey, normalizedPath);
+            const uploaded = await uploadRawChatScopeFileBytes(field, scopeKey, bytes, {
+              collections: Number(entry.collections) || 0,
+              items: Number(entry.items) || 0,
+              updatedAt: String(entry.updatedAt || '') || undefined,
+            });
+            if (!existingPrevPaths.has(normalizeScopeFilePath(uploaded.path))) {
+              uploadedPaths.push(uploaded.path);
+            }
+            nextScopeFiles[scopeKey] = uploaded;
+            delete nextInlineScopes[scopeKey];
+            cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
+            adoptedIndexedFiles = true;
+            await yieldToBackupMainThread();
+            continue;
+          }
+          nextScopeFiles[scopeKey] = {
+            bytes: entry.bytes,
+            collections: Number(entry.collections) || 0,
+            items: Number(entry.items) || 0,
+            path: normalizedPath,
+            updatedAt: String(entry.updatedAt || ''),
+          };
+          delete nextInlineScopes[scopeKey];
+          cacheUpdates.push(() => deleteCachedChatScopeData(field, scopeKey));
+          adoptedIndexedFiles = true;
+        }
       }
       const keysToProcess = options.onlyScopeKey
         ? Object.prototype.hasOwnProperty.call(data.scopes, options.onlyScopeKey)
@@ -805,9 +910,148 @@ export async function buildCompletePhoneBackup() {
   });
 }
 
-export async function downloadPhoneBackup() {
-  const backup = await buildCompletePhoneBackup();
-  downloadBackupObject(backup, `sillytavern-phone-backup-${timestampLabel(new Date())}.json`);
+export interface CompletePhoneBackupZipResult {
+  blob: Blob;
+  fileCount: number;
+  filename: string;
+  skippedFiles: string[];
+}
+
+/**
+ * 多文件流式 ZIP 完整备份：
+ * - manifest.json 保存全局设置、预设、世界书、楼层备份与各聊天域文件清单；
+ * - scopes/<domain>/<index>-<hash>.json 逐个按原始压缩 JSON 字节流写入 ZIP，
+ *   避免在手机端把上百 MB 聊天内容一次性解码并拼接成巨型单 JSON 导致闪退。
+ */
+export async function buildCompletePhoneBackupZip(
+  onProgress?: (progress: PhoneBackupTransferProgress) => void,
+): Promise<CompletePhoneBackupZipResult> {
+  flushPendingSettingsPersists();
+  flushPendingChatScopedDomains();
+  await flushAllChatScopeFileUploads();
+
+  const presetStore = usePluginPresetStore();
+  const scopeKey = getCurrentChatScopeKey();
+  const settings = sanitizeSettingsForJsonBackup(_.get(extension_settings, setting_field, {}));
+  const registeredDomains = getRegisteredPhoneBackupDomains();
+  const chatDomains = registeredDomains.filter(domain => domain.scope === 'chat' && Boolean(domain.field));
+
+  let totalScopes = 0;
+  for (const domain of chatDomains) {
+    const envelope = readChatScopedEnvelope(domain.field!, scopeKey);
+    const keys = new Set([...Object.keys(envelope.scopes), ...Object.keys(envelope.scopeFiles ?? {})]);
+    totalScopes += keys.size;
+  }
+
+  const zipBuilder = await createStreamingZipBuilder();
+  const encoder = new TextEncoder();
+  const manifestDomains: Record<string, unknown> = {};
+  const skippedFiles: string[] = [];
+  let fileCount = 0;
+  let processedScopes = 0;
+
+  for (const domain of chatDomains) {
+    const field = domain.field!;
+    const slug = backupZipScopeSlug(field);
+    const envelope = readChatScopedEnvelope(field, scopeKey);
+    const archiveScopeFiles: Record<string, ChatScopedFileEntry> = {};
+    const scopeKeys = [...new Set([...Object.keys(envelope.scopeFiles ?? {}), ...Object.keys(envelope.scopes)])];
+
+    for (let index = 0; index < scopeKeys.length; index += 1) {
+      const key = scopeKeys[index]!;
+      const archivePath = `scopes/${slug}/${String(index + 1).padStart(3, '0')}-${backupZipScopeHash(key)}.json`;
+      const fileEntry = envelope.scopeFiles?.[key];
+      try {
+        if (fileEntry) {
+          const { bytes } = await readChatScopeFileRawBytesWithFallback(field, key, fileEntry.path);
+          await zipBuilder.addFile(archivePath, bytes);
+          archiveScopeFiles[key] = {
+            bytes: bytes.byteLength,
+            collections: Number(fileEntry.collections) || 0,
+            items: Number(fileEntry.items) || 0,
+            path: archivePath,
+            updatedAt: String(fileEntry.updatedAt || ''),
+          };
+          fileCount += 1;
+        } else {
+          const syncData = getEffectiveScopeDataSync(field, envelope, key);
+          if (typeof syncData !== 'undefined' && !isScopeValueEffectivelyEmpty(syncData)) {
+            const encoded = encodeScopePayload(syncData);
+            const bytes = encoder.encode(JSON.stringify(encoded));
+            await zipBuilder.addFile(archivePath, bytes);
+            const summary = summarizeChatScopePayload(syncData);
+            archiveScopeFiles[key] = {
+              bytes: bytes.byteLength,
+              collections: summary.collections,
+              items: summary.items,
+              path: archivePath,
+              updatedAt: new Date().toISOString(),
+            };
+            fileCount += 1;
+          }
+        }
+      } catch (error) {
+        skippedFiles.push(fileEntry?.path || `${field}/${key}`);
+        console.warn(`[tavern-phone] Skipped unreadable scope file during ZIP export (${field}/${key}):`, error);
+      }
+      processedScopes += 1;
+      onProgress?.({ current: processedScopes, phase: 'export', total: totalScopes });
+      await yieldToBackupMainThread();
+    }
+
+    const hasFiles = Object.keys(archiveScopeFiles).length > 0;
+    manifestDomains[domain.key] = {
+      __chatScoped: true,
+      legacyScopeMigrations: { ...envelope.legacyScopeMigrations },
+      ...(hasFiles ? { scopeFiles: archiveScopeFiles, storageVersion: 2 as const } : {}),
+      scopes: {},
+    } satisfies ChatScopedEnvelope;
+  }
+
+  const [chatFloorBackups, homeIconAssets, pluginPresets] = await Promise.all([
+    listChatFloorBackups(),
+    readHomeIconBackupAssets(settings),
+    presetStore.exportBackupBundle(),
+  ]);
+  const worldbooks = await readAssociatedWorldbooks(chatFloorBackups);
+  const manifest = buildPhoneBackup({
+    chatFloorBackups,
+    homeIconAssets,
+    hydratedDomains: manifestDomains,
+    pluginPresets,
+    worldbooks,
+  });
+
+  const manifestBytes = encoder.encode(JSON.stringify(manifest));
+  await zipBuilder.addFile('manifest.json', manifestBytes);
+  const blob = await zipBuilder.finish();
+  return {
+    blob,
+    fileCount,
+    filename: `sillytavern-phone-backup-${timestampLabel(new Date())}.zip`,
+    skippedFiles,
+  };
+}
+
+function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function downloadPhoneBackup(onProgress?: (progress: PhoneBackupTransferProgress) => void) {
+  const result = await buildCompletePhoneBackupZip(onProgress);
+  triggerBlobDownload(result.blob, result.filename);
+  return {
+    fileCount: result.fileCount,
+    skippedFiles: result.skippedFiles,
+    size: result.blob.size,
+  };
 }
 
 export function buildCurrentChatPhoneBackup(hydratedDomains?: Record<string, unknown>): PhoneBackup {
@@ -866,17 +1110,28 @@ export async function downloadCurrentChatPhoneBackup() {
 
 function downloadBackupObject(backup: PhoneBackup, filename: string) {
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  triggerBlobDownload(blob, filename);
 }
 
 export async function parsePhoneBackupFile(file: File) {
+  if (await isZipBlob(file)) {
+    const archive = await openLazyZipArchive(file);
+    let manifestRaw: unknown;
+    if (archive.has('manifest.json')) {
+      manifestRaw = await archive.readEntryJson('manifest.json');
+    } else if (archive.has('snapshot.json')) {
+      const snapshotRaw = await archive.readEntryJson<Record<string, unknown>>('snapshot.json');
+      if (!isRecord(snapshotRaw) || !isRecord(snapshotRaw.backup)) {
+        throw new Error('这不是有效的插件快照压缩包（snapshot.json 缺少 backup 字段）');
+      }
+      manifestRaw = snapshotRaw.backup;
+    } else {
+      throw new Error('这不是有效的插件备份压缩包（缺少 manifest.json 或 snapshot.json）');
+    }
+    const backup = parsePrettified(PhoneBackupSchema, manifestRaw);
+    backupZipArchives.set(backup, archive);
+    return backup;
+  }
   const text = await file.text();
   return parsePrettified(PhoneBackupSchema, JSON.parse(text));
 }
@@ -888,9 +1143,11 @@ export function listPhoneBackupScopeOptions(backup: PhoneBackup): PhoneBackupSco
     .filter(domain => domain.scope === 'chat')
     .forEach(domain => {
       const envelope = cloneChatScopedEnvelope(getBackupDomainData(backup, domain.key));
+      const seenInDomain = new Set<string>();
       Object.entries(envelope.scopes).forEach(([scopeKey, rawScopeData]) => {
         const count = countBackupScopeData(domain.key, rawScopeData);
         if (!count.collections && !count.items) return;
+        seenInDomain.add(scopeKey);
 
         const previous = scopes.get(scopeKey) ?? {
           collections: 0,
@@ -901,6 +1158,24 @@ export function listPhoneBackupScopeOptions(backup: PhoneBackup): PhoneBackupSco
         };
         previous.collections += count.collections;
         previous.items += count.items;
+        previous.domainLabels = [...new Set([...previous.domainLabels, backupDomainLabels[domain.key] ?? domain.key])];
+        scopes.set(scopeKey, previous);
+      });
+      Object.entries(envelope.scopeFiles ?? {}).forEach(([scopeKey, fileEntry]) => {
+        if (seenInDomain.has(scopeKey)) return;
+        const collections = Number(fileEntry.collections) || 0;
+        const items = Number(fileEntry.items) || 0;
+        if (!collections && !items && !(Number(fileEntry.bytes) > 0)) return;
+
+        const previous = scopes.get(scopeKey) ?? {
+          collections: 0,
+          domainLabels: [],
+          items: 0,
+          label: formatScopeLabel(scopeKey),
+          scopeKey,
+        };
+        previous.collections += collections;
+        previous.items += items;
         previous.domainLabels = [...new Set([...previous.domainLabels, backupDomainLabels[domain.key] ?? domain.key])];
         scopes.set(scopeKey, previous);
       });
@@ -917,13 +1192,25 @@ function preparePhoneBackupScopeImport(backup: PhoneBackup, sourceScopeKey: stri
   const entries = registeredDomains.flatMap(domain => {
     const sourceEnvelope = cloneChatScopedEnvelope(getBackupDomainData(backup, domain.key));
     const sourceScopeData = sourceEnvelope.scopes[sourceScopeKey];
-    if (typeof sourceScopeData === 'undefined') return [];
+    const sourceScopeFile = sourceEnvelope.scopeFiles?.[sourceScopeKey];
+    if (typeof sourceScopeData === 'undefined' && !sourceScopeFile) return [];
 
     const currentEnvelope = cloneChatScopedEnvelope(domain.exportData(targetScopeKey));
-    currentEnvelope.scopes = {
-      ...currentEnvelope.scopes,
-      [targetScopeKey]: klona(sourceScopeData),
-    };
+    if (typeof sourceScopeData !== 'undefined') {
+      currentEnvelope.scopes = {
+        ...currentEnvelope.scopes,
+        [targetScopeKey]: klona(sourceScopeData),
+      };
+    } else if (sourceScopeFile) {
+      const nextScopes = { ...currentEnvelope.scopes };
+      delete nextScopes[targetScopeKey];
+      currentEnvelope.scopes = nextScopes;
+      currentEnvelope.scopeFiles = {
+        ...(currentEnvelope.scopeFiles ?? {}),
+        [targetScopeKey]: klona(sourceScopeFile),
+      };
+      currentEnvelope.storageVersion = 2;
+    }
     return [{ data: currentEnvelope, domain }];
   });
   const stagedDomains = stageDomainImports(entries, backup.data.domainVersions);
@@ -947,9 +1234,17 @@ export function planPhoneBackupScopeImport(backup: PhoneBackup, sourceScopeKey: 
   return preparePhoneBackupScopeImport(backup, sourceScopeKey).plan;
 }
 
-export async function importPhoneBackupScopeToCurrentChat(backup: PhoneBackup, sourceScopeKey: string) {
+export async function importPhoneBackupScopeToCurrentChat(
+  backup: PhoneBackup,
+  sourceScopeKey: string,
+  onProgress?: (progress: PhoneBackupTransferProgress) => void,
+) {
   const { stagedDomains, targetScopeKey } = preparePhoneBackupScopeImport(backup, sourceScopeKey);
-  const externalized = await externalizeStagedChatDomains(stagedDomains, { onlyScopeKey: targetScopeKey });
+  const externalized = await externalizeStagedChatDomains(stagedDomains, {
+    onProgress,
+    onlyScopeKey: targetScopeKey,
+    zipArchive: backupZipArchives.get(backup),
+  });
 
   try {
     await commitBackupImport(() => {
@@ -1083,11 +1378,17 @@ async function restoreWorldbookSnapshot(snapshot: Awaited<ReturnType<typeof capt
   for (const name of snapshot.missingNames) await deleteWorldbook(name);
 }
 
-export async function applyPhoneBackup(backup: PhoneBackup) {
+export async function applyPhoneBackup(
+  backup: PhoneBackup,
+  onProgress?: (progress: PhoneBackupTransferProgress) => void,
+) {
   const prepared = prepareFullPhoneBackupImport(backup);
   const { chatFloorBackups, data, embeddedPluginPresets, homeIconAssets, stagedDomains, stagedSettings, worldbooks } =
     prepared;
-  const externalized = await externalizeStagedChatDomains(stagedDomains);
+  const externalized = await externalizeStagedChatDomains(stagedDomains, {
+    onProgress,
+    zipArchive: backupZipArchives.get(backup),
+  });
 
   const commitSettings = () =>
     commitBackupImport(() => {

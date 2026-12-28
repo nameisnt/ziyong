@@ -35,7 +35,7 @@ test('current full backup embeds plugin presets', () => {
   assert.match(backupUtil, /embeddedPluginPresets/);
   assert.match(backupUtil, /executeBackupResourceTransaction/);
   assert.match(settingsPanel, /async function downloadBackup\(\)/);
-  assert.match(settingsPanel, /await downloadPhoneBackup\(\)/);
+  assert.match(settingsPanel, /await downloadPhoneBackup\(/);
 });
 
 test('plugin preset replacement and repository boundaries remain transactional', () => {

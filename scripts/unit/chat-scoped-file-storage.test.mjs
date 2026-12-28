@@ -60,6 +60,15 @@ test('deleteContentVersionWithConfirmation supports 3-choice keep-only-current-v
 });
 
 test('chatScopedFiles uploads encoded scope payload, deduplicates reads, and cleans up on delete', async () => {
+  const fflateUrl = import.meta.resolve('fflate');
+  const zipSource = (await readFile(new URL('../../src/util/backupZip.ts', import.meta.url), 'utf8')).replace(
+    /import\('fflate'\)/gu,
+    `import('${fflateUrl}')`,
+  );
+  const zipCode = ts.transpileModule(zipSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const zipUrl = `data:text/javascript;base64,${Buffer.from(zipCode).toString('base64')}`;
   const codecSource = await readFile(new URL('../../src/util/scopeStorageCodec.ts', import.meta.url), 'utf8');
   const codecCode = ts.transpileModule(codecSource, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -91,6 +100,7 @@ test('chatScopedFiles uploads encoded scope payload, deduplicates reads, and cle
 
   try {
     const mod = await loadTsModule('../../src/util/chatScopedFiles.ts', [
+      ["from '@/util/backupZip'", `from '${zipUrl}'`],
       ["from '@/util/scopeStorageCodec'", `from '${codecUrl}'`],
       ['// eslint-disable-next-line import-x/no-nodejs-modules\n', ''],
       ["import { getRequestHeaders } from '@sillytavern/script';", "const getRequestHeaders = () => ({ 'Content-Type': 'application/json' });"],

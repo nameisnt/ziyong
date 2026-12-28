@@ -1,9 +1,18 @@
 import type { PluginPresetRecord } from '@/apps/preset-manager/pluginPreset';
+import { getRegisteredPhoneBackupDomains } from '@/core/appRegistry';
 import { useGenerationTaskStore } from '@/store/generationTasks';
 import { usePluginPresetStore } from '@/store/pluginPresets';
 import { getEmbeddedPluginPresets, PhoneBackupSchema, type PhoneBackup } from '@/type/backup';
 import { applyPhoneBackup, buildHydratedPhoneBackup, buildIndexedPhoneBackup } from '@/util/backup';
-import { canUseChatScopedFileApi, isRepositoryBlobPath, normalizeScopeFilePath } from '@/util/chatScopedFiles';
+import { createStreamingZipBuilder, isZipBlob, openLazyZipArchive } from '@/util/backupZip';
+import {
+  canUseChatScopedFileApi,
+  isChatScopedFileEntry,
+  isRepositoryBlobPath,
+  normalizeScopeFilePath,
+  readChatScopeFileRawBytesWithFallback,
+  uploadCompressedRepositoryBlob,
+} from '@/util/chatScopedFiles';
 import { cancelIdleTask, type IdleTaskHandle, scheduleIdleTask } from '@/util/idleTask';
 import { onTavernEvent } from '@/util/runtime';
 import { parsePrettified } from '@/util/zod';
@@ -150,6 +159,30 @@ async function uploadJson(name: string, value: unknown) {
   return { path: normalizePath(String(result.path || `user/files/${name}`)), size: byteLength };
 }
 
+async function uploadBinary(name: string, bytes: Uint8Array) {
+  if (!bytes.byteLength) throw new Error('文件仓库写入内容为空，已中止上传');
+  const byteLength = bytes.byteLength;
+  const encoded = await bytesToBase64Async(bytes);
+  await yieldToMainThread();
+  const response = await fetch('/api/files/upload', {
+    method: 'POST',
+    headers: getRequestHeaders(),
+    body: `{"data":"${encoded}","name":${JSON.stringify(name)}}`,
+  });
+  if (!response.ok) throw new Error(`文件仓库写入失败：HTTP ${response.status}`);
+  const result = await response.json();
+  return { path: normalizePath(String(result.path || `user/files/${name}`)), size: byteLength };
+}
+
+async function uploadSnapshotZip(name: string, payloadJson: string) {
+  if (!payloadJson || !payloadJson.length) throw new Error('文件仓库写入内容为空，已中止上传');
+  const builder = await createStreamingZipBuilder();
+  await builder.addFile('snapshot.json', new TextEncoder().encode(payloadJson));
+  const zipBlob = await builder.finish();
+  const zipBytes = new Uint8Array(await zipBlob.arrayBuffer());
+  return uploadBinary(name, zipBytes);
+}
+
 async function deleteFile(path: string) {
   if (!path) return;
   const response = await fetch('/api/files/delete', {
@@ -166,6 +199,37 @@ async function readJson(path: string) {
   const text = await response.text();
   if (!text.trim()) throw new Error('仓库文件为空（0 字节），可能在上次写入中断时受损');
   return JSON.parse(text) as unknown;
+}
+
+async function readSnapshotEnvelope(path: string) {
+  const response = await fetch(`/${normalizePath(path)}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`仓库文件读取失败：HTTP ${response.status}`);
+  const blob = await response.blob();
+  if (!blob.size) throw new Error('仓库文件为空（0 字节），可能在上次写入中断时受损');
+  if (await isZipBlob(blob)) {
+    const archive = await openLazyZipArchive(blob);
+    if (archive.has('snapshot.json')) return archive.readEntryJson('snapshot.json');
+    if (archive.has('manifest.json')) return archive.readEntryJson('manifest.json');
+    throw new Error('快照压缩包缺少 snapshot.json');
+  }
+  const text = (await blob.text()).replace(/^\uFEFF/u, '');
+  if (!text.trim()) throw new Error('仓库文件为空（0 字节），可能在上次写入中断时受损');
+  return JSON.parse(text) as unknown;
+}
+
+function slugFromField(field: string) {
+  const stripped = field.replace(/^sillytavern_phone_/u, '');
+  const slug = stripped.replace(/[^a-zA-Z0-9_-]+/gu, '-').replace(/^-+|-+$/gu, '').toLowerCase();
+  return slug || 'scope';
+}
+
+function hashScopeKey(scopeKey: string) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < scopeKey.length; index += 1) {
+    hash ^= scopeKey.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 async function checksumText(value: string) {
@@ -414,7 +478,9 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       let payloadJson: string | null = `{"backup":${backupShellJson},"checksum":${JSON.stringify(checksum)},"createdAt":${JSON.stringify(createdAt)},"pluginPresets":${pluginPresetsJson},"reason":${JSON.stringify(reason)},"repositorySchemaVersion":1}`;
       pluginPresetsJson = null;
       await yieldToMainThread();
-      const uploaded = await uploadJson(`phone-repository-${id}.json`, payloadJson);
+      const uploaded = indexed
+        ? await uploadSnapshotZip(`phone-repository-${id}.zip`, payloadJson)
+        : await uploadJson(`phone-repository-${id}.json`, payloadJson);
       payloadJson = null;
       const snapshot: FileRepositorySnapshot = {
         ...(blobPaths.length ? { blobPaths } : {}),
@@ -448,7 +514,7 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
   async function readSnapshot(id: string) {
     const snapshot = settings.value.snapshots.find(item => item.id === id);
     if (!snapshot) throw new Error('快照记录已经不存在');
-    return normalizePayload(await readJson(snapshot.path));
+    return normalizePayload(await readSnapshotEnvelope(snapshot.path));
   }
 
   async function restoreSnapshot(id: string) {
@@ -504,34 +570,163 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
 
   async function exportSnapshot(id: string) {
     const payload = await readSnapshot(id);
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const domainFieldMap = new Map(
+      getRegisteredPhoneBackupDomains()
+        .filter(domain => domain.scope === 'chat' && Boolean(domain.field))
+        .map(domain => [domain.key, domain.field!]),
+    );
+    const exportPayload = cloneJsonValue(payload);
+    const domains = isRecord(exportPayload.backup.data.domains) ? exportPayload.backup.data.domains : {};
+    const hasIndexedScopeFiles = Object.values(domains).some(
+      domainVal => isRecord(domainVal) && isRecord(domainVal.scopeFiles) && Object.keys(domainVal.scopeFiles).length > 0,
+    );
+    const stamp = payload.createdAt.replace(/[:.]/gu, '-');
+
+    let blob: Blob;
+    let downloadName: string;
+    if (hasIndexedScopeFiles) {
+      const builder = await createStreamingZipBuilder();
+      const encoder = new TextEncoder();
+      for (const [domainKey, domainVal] of Object.entries(domains)) {
+        if (!isRecord(domainVal) || !isRecord(domainVal.scopeFiles)) continue;
+        const field = domainFieldMap.get(domainKey) || `sillytavern_phone_${domainKey}`;
+        const slug = slugFromField(field);
+        const entries = Object.entries(domainVal.scopeFiles);
+        for (let index = 0; index < entries.length; index += 1) {
+          const [scopeKey, fileEntry] = entries[index]!;
+          if (!isChatScopedFileEntry(fileEntry)) continue;
+          const archivePath = `scopes/${slug}/${String(index + 1).padStart(3, '0')}-${hashScopeKey(scopeKey)}.json`;
+          try {
+            const { bytes } = await readChatScopeFileRawBytesWithFallback(field, scopeKey, fileEntry.path);
+            await builder.addFile(archivePath, bytes);
+            domainVal.scopeFiles[scopeKey] = {
+              ...fileEntry,
+              bytes: bytes.byteLength,
+              path: archivePath,
+            };
+          } catch (error) {
+            console.warn(`[tavern-phone] Skipped missing file during snapshot ZIP export (${fileEntry.path}):`, error);
+            delete domainVal.scopeFiles[scopeKey];
+          }
+          await yieldToMainThread();
+        }
+      }
+      await builder.addFile('snapshot.json', encoder.encode(JSON.stringify(exportPayload)));
+      blob = await builder.finish();
+      downloadName = `phone-repository-${stamp}.zip`;
+    } else {
+      blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      downloadName = `phone-repository-${stamp}.json`;
+    }
+
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `phone-repository-${payload.createdAt.replace(/[:.]/gu, '-')}.json`;
+    anchor.download = downloadName;
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
   async function importSnapshot(file: File) {
-    const payload = normalizePayload(JSON.parse((await file.text()).replace(/^\uFEFF/u, '')));
-    const checksum =
-      payload.checksum ||
-      (await checksumText(JSON.stringify({ data: payload.backup.data, pluginPresets: payload.pluginPresets })));
-    const id = snapshotId();
-    const uploaded = await uploadJson(`phone-repository-${id}.json`, { ...payload, checksum });
-    const snapshot: FileRepositorySnapshot = {
-      checksum,
-      createdAt: payload.createdAt,
-      id,
-      path: uploaded.path,
-      protected: true,
-      reason: '导入快照',
-      size: uploaded.size,
-    };
-    settings.value.snapshots.push(snapshot);
-    await saveManifest();
-    return snapshot;
+    if (busy.value) throw new Error('文件仓库正在忙，请稍后再试');
+    busy.value = true;
+    lastError.value = '';
+    try {
+      let payload: FileRepositorySnapshotPayload;
+      const importedBlobs = new Set<string>();
+      let coveredBytes = 0;
+      let indexed = false;
+
+      if (await isZipBlob(file)) {
+        const archive = await openLazyZipArchive(file);
+        if (archive.has('snapshot.json')) {
+          payload = normalizePayload(await archive.readEntryJson('snapshot.json'));
+        } else if (archive.has('manifest.json')) {
+          const rawBackup = parsePrettified(PhoneBackupSchema, await archive.readEntryJson('manifest.json'));
+          if (rawBackup.backupKind !== 'full') {
+            throw new Error('只支持将完整备份压缩包导入为文件仓库快照');
+          }
+          const embeddedPresets = getEmbeddedPluginPresets(rawBackup);
+          const pluginPresets = embeddedPresets?.records ?? [];
+          const strippedBackup = cloneJsonValue(rawBackup);
+          strippedBackup.data.pluginPresets = { appDefaults: {}, records: [] };
+          payload = normalizePayload({
+            backup: strippedBackup,
+            checksum: '',
+            createdAt: strippedBackup.exportedAt,
+            pluginPresets,
+            reason: '导入快照',
+            repositorySchemaVersion: 1,
+          });
+        } else {
+          throw new Error('压缩包内缺少 snapshot.json 或 manifest.json');
+        }
+
+        const domainFieldMap = new Map(
+          getRegisteredPhoneBackupDomains()
+            .filter(domain => domain.scope === 'chat' && Boolean(domain.field))
+            .map(domain => [domain.key, domain.field!]),
+        );
+        const knownBlobs = collectAllKnownBlobPaths();
+        const domains = isRecord(payload.backup.data.domains) ? payload.backup.data.domains : {};
+        for (const [domainKey, domainVal] of Object.entries(domains)) {
+          if (!isRecord(domainVal) || !isRecord(domainVal.scopeFiles)) continue;
+          const field = domainFieldMap.get(domainKey) || `sillytavern_phone_${domainKey}`;
+          for (const [scopeKey, fileEntry] of Object.entries(domainVal.scopeFiles)) {
+            if (!isChatScopedFileEntry(fileEntry)) continue;
+            if (archive.has(fileEntry.path)) {
+              const rawBytes = await archive.readEntryBytes(fileEntry.path);
+              const { blobPath } = await uploadCompressedRepositoryBlob(field, scopeKey, rawBytes, knownBlobs);
+              domainVal.scopeFiles[scopeKey] = {
+                ...fileEntry,
+                bytes: rawBytes.byteLength,
+                path: blobPath,
+              };
+              knownBlobs.add(blobPath);
+              importedBlobs.add(blobPath);
+              coveredBytes += rawBytes.byteLength;
+              indexed = true;
+              await yieldToMainThread();
+            } else {
+              coveredBytes += fileEntry.bytes;
+              if (isRepositoryBlobPath(fileEntry.path)) importedBlobs.add(normalizeScopeFilePath(fileEntry.path));
+              indexed = true;
+            }
+          }
+        }
+      } else {
+        payload = normalizePayload(JSON.parse((await file.text()).replace(/^\uFEFF/u, '')));
+      }
+
+      const checksum =
+        payload.checksum ||
+        (await checksumText(JSON.stringify({ data: payload.backup.data, pluginPresets: payload.pluginPresets })));
+      const id = snapshotId();
+      const serialized = JSON.stringify({ ...payload, checksum });
+      const uploaded = indexed
+        ? await uploadSnapshotZip(`phone-repository-${id}.zip`, serialized)
+        : await uploadJson(`phone-repository-${id}.json`, serialized);
+      const snapshot: FileRepositorySnapshot = {
+        ...(importedBlobs.size ? { blobPaths: [...importedBlobs] } : {}),
+        checksum,
+        ...(coveredBytes > 0 ? { coveredBytes } : {}),
+        createdAt: payload.createdAt,
+        id,
+        ...(indexed ? { indexed: true } : {}),
+        path: uploaded.path,
+        protected: true,
+        reason: '导入快照',
+        size: uploaded.size,
+      };
+      settings.value.snapshots.push(snapshot);
+      await saveManifest();
+      return snapshot;
+    } catch (error) {
+      lastError.value = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      busy.value = false;
+    }
   }
 
   function startAutoSnapshots() {
