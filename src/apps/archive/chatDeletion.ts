@@ -4,7 +4,7 @@ import {
   areChatScopeKeysEquivalent,
   buildChatScopeKey,
   getCurrentChatScopeKey,
-  flushChatScopedDomains,
+  flushPendingChatScopedDomains,
   reloadChatScopedDomains,
 } from '@/store/chatScoped';
 import { useGenerationTaskStore } from '@/store/generationTasks';
@@ -98,7 +98,7 @@ function collectRemovedScopeFilePaths(raw: unknown, keys: Set<string>): string[]
 }
 
 function cleanupContent(owner: ArchiveOwner, chat: ArchiveChatRow) {
-  flushChatScopedDomains();
+  flushPendingChatScopedDomains();
   const keys = new Set([...owner.aliases].map(alias => buildChatScopeKey(owner.kind, alias, chat.key)));
   keys.add(chat.scopeKey);
   const removedPaths: string[] = [];

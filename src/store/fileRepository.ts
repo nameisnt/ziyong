@@ -121,16 +121,19 @@ async function bytesToBase64Async(bytes: Uint8Array) {
 async function uploadJson(name: string, value: unknown) {
   const serialized = typeof value === 'string' ? value : JSON.stringify(value);
   if (!serialized || !serialized.length) throw new Error('文件仓库写入内容为空，已中止上传');
-  const bytes = new TextEncoder().encode(serialized);
+  let bytes: Uint8Array | null = new TextEncoder().encode(serialized);
+  const byteLength = bytes.byteLength;
   const encoded = await bytesToBase64Async(bytes);
+  bytes = null;
+  await yieldToMainThread();
   const response = await fetch('/api/files/upload', {
     method: 'POST',
     headers: getRequestHeaders(),
-    body: JSON.stringify({ data: encoded, name }),
+    body: `{"data":"${encoded}","name":${JSON.stringify(name)}}`,
   });
   if (!response.ok) throw new Error(`文件仓库写入失败：HTTP ${response.status}`);
   const result = await response.json();
-  return { path: normalizePath(String(result.path || `user/files/${name}`)), size: bytes.byteLength };
+  return { path: normalizePath(String(result.path || `user/files/${name}`)), size: byteLength };
 }
 
 async function deleteFile(path: string) {
@@ -303,20 +306,28 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       const snapshotReferences = captureTrackedDataReferences();
       const presetStore = usePluginPresetStore();
       const skippedFiles: string[] = [];
-      const backup = await buildHydratedPhoneBackup(
-        force
-          ? undefined
-          : {
-              tolerateMissingFiles: true,
-              onFileError: detail => {
-                skippedFiles.push(detail.path);
-              },
-            },
-      );
-      const pluginPresets = await presetStore.exportBackupRecords();
-      if (!force) await yieldToMainThread();
-      const dataJson = JSON.stringify(backup.data);
-      const pluginPresetsJson = JSON.stringify(pluginPresets);
+      let dataJson: string | null = null;
+      let pluginPresetsJson: string | null = null;
+      let backupMeta: { backupKind: PhoneBackup['backupKind']; exportedAt: string; schemaVersion: PhoneBackup['schemaVersion'] };
+      {
+        // 在独立作用域内完成序列化后立即脱离大对象树引用，减轻移动端快照峰值内存压力。
+        const backup = await buildHydratedPhoneBackup({
+          tolerateMissingFiles: true,
+          onFileError: detail => {
+            skippedFiles.push(detail.path);
+          },
+        });
+        const pluginPresets = await presetStore.exportBackupRecords();
+        await yieldToMainThread();
+        dataJson = JSON.stringify(backup.data);
+        backupMeta = {
+          backupKind: backup.backupKind,
+          exportedAt: backup.exportedAt,
+          schemaVersion: backup.schemaVersion,
+        };
+        pluginPresetsJson = JSON.stringify(pluginPresets);
+      }
+      await yieldToMainThread();
       const checksum = await checksumText(`{"data":${dataJson},"pluginPresets":${pluginPresetsJson}}`);
       const latest = snapshots.value[0];
       if (!force && latest?.checksum === checksum) {
@@ -325,12 +336,16 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
         return latest;
       }
 
-      if (!force) await yieldToMainThread();
+      await yieldToMainThread();
       const id = snapshotId();
       const createdAt = new Date().toISOString();
-      const backupShellJson = `{"backupKind":${JSON.stringify(backup.backupKind)},"data":${dataJson},"exportedAt":${JSON.stringify(backup.exportedAt)},"schemaVersion":${JSON.stringify(backup.schemaVersion)}}`;
-      const payloadJson = `{"backup":${backupShellJson},"checksum":${JSON.stringify(checksum)},"createdAt":${JSON.stringify(createdAt)},"pluginPresets":${pluginPresetsJson},"reason":${JSON.stringify(reason)},"repositorySchemaVersion":1}`;
+      const backupShellJson = `{"backupKind":${JSON.stringify(backupMeta.backupKind)},"data":${dataJson},"exportedAt":${JSON.stringify(backupMeta.exportedAt)},"schemaVersion":${JSON.stringify(backupMeta.schemaVersion)}}`;
+      dataJson = null;
+      let payloadJson: string | null = `{"backup":${backupShellJson},"checksum":${JSON.stringify(checksum)},"createdAt":${JSON.stringify(createdAt)},"pluginPresets":${pluginPresetsJson},"reason":${JSON.stringify(reason)},"repositorySchemaVersion":1}`;
+      pluginPresetsJson = null;
+      await yieldToMainThread();
       const uploaded = await uploadJson(`phone-repository-${id}.json`, payloadJson);
+      payloadJson = null;
       const snapshot: FileRepositorySnapshot = {
         checksum,
         createdAt,
@@ -346,7 +361,7 @@ export const useFileRepositoryStore = defineStore('fileRepository', () => {
       lastSnapshotReferences = snapshotReferences;
       consecutiveAutoFailures = 0;
       if (skippedFiles.length) {
-        lastError.value = `自动快照已跳过 ${skippedFiles.length} 个缺失的旧独立文件（例如 ${skippedFiles[0]}），其余数据已正常备份`;
+        lastError.value = `${force ? '手动' : '自动'}快照已跳过 ${skippedFiles.length} 个缺失的旧独立文件（例如 ${skippedFiles[0]}），其余数据已正常备份`;
       }
       return snapshot;
     } catch (error) {

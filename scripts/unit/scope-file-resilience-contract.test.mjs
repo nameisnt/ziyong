@@ -39,7 +39,7 @@ test('buildChatScopeFileName is deterministic across repeated saves so settings.
   assert.match(first, /^phone-scope-forum-[0-9a-f]{8}-v2\.json$/u);
 });
 
-test('chatScoped defers legacy file cleanup, retries failed hydration, and reports unreadable scope files', async () => {
+test('chatScoped guards canonical v2 files against self-deletion, avoids export upload storms, and prevents inline bloat', async () => {
   const [chatScoped, chatScopedFiles, backup, fileRepository] = await Promise.all([
     readFile(new URL('../../src/store/chatScoped.ts', import.meta.url), 'utf8'),
     readFile(new URL('../../src/util/chatScopedFiles.ts', import.meta.url), 'utf8'),
@@ -49,8 +49,14 @@ test('chatScoped defers legacy file cleanup, retries failed hydration, and repor
 
   assert.match(chatScopedFiles, /async function bytesToBase64Async\(/u);
   assert.match(chatScopedFiles, /BASE64_CHUNK_BYTES = 3 \* 16384/u);
-  assert.match(chatScoped, /STALE_SCOPE_FILE_CLEANUP_DELAY_MS/u);
-  assert.match(chatScoped, /scheduleDeferredScopeFileDelete\(oldPath\)/u);
+  assert.match(chatScopedFiles, /export function getCanonicalChatScopeFilePath\(/u);
+  assert.match(chatScopedFiles, /export async function readChatScopeFileWithFallback\(/u);
+  assert.match(chatScopedFiles, /scopeUploadChains/u);
+  assert.doesNotMatch(chatScoped, /scheduleDeferredScopeFileDelete/u);
+  assert.match(chatScoped, /MAX_INLINE_FALLBACK_BYTES/u);
+  assert.match(chatScoped, /flushPendingChatScopedDomains\(\);/u);
+  assert.match(chatScoped, /recoveredFromCanonical/u);
+  assert.match(chatScoped, /normalizeScopeFilePath\(uploaded\.path\) !== getCanonicalChatScopeFilePath\(/u);
   assert.match(chatScoped, /HYDRATION_RETRY_DELAY_MS/u);
   assert.match(chatScoped, /shouldRetryCurrent/u);
   assert.match(chatScoped, /tolerateMissingFiles\?: boolean;/u);
@@ -58,10 +64,55 @@ test('chatScoped defers legacy file cleanup, retries failed hydration, and repor
   assert.match(chatScoped, /if \(key === 'replies' && Array\.isArray\(child\)\)/u);
   assert.match(chatScoped, /const isEncodedFresh =/u);
   assert.match(backup, /tolerateMissingFiles\?: boolean;/u);
+  assert.match(backup, /existingPrevPaths/u);
   assert.match(fileRepository, /tolerateMissingFiles: true/u);
   assert.match(fileRepository, /AUTO_FAILURE_BACKOFF_MS/u);
   assert.match(fileRepository, /仓库文件为空（0 字节）/u);
-  assert.match(fileRepository, /const dataJson = JSON\.stringify\(backup\.data\);/u);
+  assert.match(fileRepository, /dataJson = JSON\.stringify\(backup\.data\);/u);
+});
+
+test('readChatScopeFileWithFallback recovers from canonical -v2.json when legacy random-suffix pointer returns 404', async () => {
+  const codecSource = await readFile(new URL('../../src/util/scopeStorageCodec.ts', import.meta.url), 'utf8');
+  const codecCode = ts.transpileModule(codecSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const codecUrl = `data:text/javascript;base64,${Buffer.from(codecCode).toString('base64')}`;
+
+  const stored = new Map();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === '/api/files/upload') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      const path = `user/files/${body.name}`;
+      stored.set(path, Buffer.from(body.data, 'base64').toString('utf8'));
+      return new Response(JSON.stringify({ path }), { status: 200 });
+    }
+    const key = url.replace(/^\/+/, '');
+    if (!stored.has(key)) return new Response('not found', { status: 404 });
+    return new Response(stored.get(key), { status: 200 });
+  };
+
+  try {
+    const mod = await loadTsModule('../../src/util/chatScopedFiles.ts', [
+      ["from '@/util/scopeStorageCodec'", `from '${codecUrl}'`],
+      ['// eslint-disable-next-line import-x/no-nodejs-modules\n', ''],
+      ["import { getRequestHeaders } from '@sillytavern/script';", "const getRequestHeaders = () => ({ 'Content-Type': 'application/json' });"],
+      ["import { klona } from 'klona';", 'const klona = value => (value === undefined ? undefined : structuredClone(value));'],
+    ]);
+
+    const scopeKey = 'char:galgame游戏.png:chat:后悔联姻';
+    const canonical = await mod.uploadChatScopeFile('sillytavern_phone_forum', scopeKey, { boards: [{ id: 'b1', threads: [] }] });
+    const staleLegacyPath = canonical.path.replace(/-v2\.json$/u, '-my6kcu3v-o20q.json');
+    assert.notEqual(staleLegacyPath, canonical.path);
+
+    const resolved = await mod.readChatScopeFileWithFallback('sillytavern_phone_forum', scopeKey, staleLegacyPath);
+    assert.equal(resolved.recoveredFromCanonical, true);
+    assert.equal(resolved.resolvedPath, canonical.path);
+    assert.deepEqual(resolved.data, { boards: [{ id: 'b1', threads: [] }] });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('chunked Base64 encoding matches Node Buffer base64 across multi-chunk payloads and all mod-3 tails', async () => {

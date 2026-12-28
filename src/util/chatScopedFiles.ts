@@ -21,10 +21,17 @@ interface CachedScopeRecord {
 
 const MAX_CACHED_SCOPES = 32;
 const scopeCache = new Map<string, CachedScopeRecord>();
-const inFlightLoads = new Map<string, Promise<unknown>>();
+const inFlightLoads = new Map<string, Promise<ResolvedChatScopeFile>>();
 const writeSeqMap = new Map<string, number>();
 const pendingUploads = new Map<string, Promise<void>>();
+const scopeUploadChains = new Map<string, Promise<unknown>>();
 let cacheClock = 0;
+
+export interface ResolvedChatScopeFile {
+  data: unknown;
+  recoveredFromCanonical: boolean;
+  resolvedPath: string;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -59,6 +66,10 @@ export function buildChatScopeFileName(field: string, scopeKey: string) {
   // 使用按「数据域 + 聊天哈希」固定的文件名并依赖酒馆 /api/files/upload 的原子写盘覆盖，
   // 避免每次保存换随机后缀再删旧文件，在卡死/强退且 settings.json 尚未落盘时造成 404 断链。
   return `phone-scope-${slug}-${hash}-v2.json`;
+}
+
+export function getCanonicalChatScopeFilePath(field: string, scopeKey: string) {
+  return normalizeScopeFilePath(`user/files/${buildChatScopeFileName(field, scopeKey)}`);
 }
 
 const BASE64_YIELD_BYTES = 256 * 1024;
@@ -305,35 +316,77 @@ export async function uploadChatScopeFile(
   field: string,
   scopeKey: string,
   scopeData: unknown,
+  options?: { isStale?: () => boolean },
 ): Promise<ChatScopedFileEntry> {
   if (!canUseChatScopedFileApi()) {
     throw new Error('当前环境不支持聊天作用域文件上传');
   }
-  const encoded = encodeScopePayload(scopeData);
-  const serialized = JSON.stringify(encoded);
-  const bytes = new TextEncoder().encode(serialized);
-  const fileName = buildChatScopeFileName(field, scopeKey);
-  const encodedBase64 = await bytesToBase64Async(bytes);
-  const response = await fetch('/api/files/upload', {
-    method: 'POST',
-    headers: getRequestHeaders(),
-    body: JSON.stringify({
-      name: fileName,
-      data: encodedBase64,
-    }),
-  });
-  if (!response.ok) {
-    throw new Error(`聊天数据文件写入失败（${field}）：HTTP ${response.status}`);
-  }
-  const result = (await response.json().catch(() => ({}))) as { path?: string };
-  const summary = summarizeChatScopePayload(scopeData);
-  return {
-    bytes: bytes.byteLength,
-    collections: summary.collections,
-    items: summary.items,
-    path: normalizeScopeFilePath(result.path || `user/files/${fileName}`),
-    updatedAt: new Date().toISOString(),
+  const id = cacheId(field, scopeKey);
+  const previous = scopeUploadChains.get(id) ?? Promise.resolve();
+  const run = async (): Promise<ChatScopedFileEntry> => {
+    if (options?.isStale?.()) {
+      const summary = summarizeChatScopePayload(scopeData);
+      return {
+        bytes: 0,
+        collections: summary.collections,
+        items: summary.items,
+        path: getCanonicalChatScopeFilePath(field, scopeKey),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    const encoded = encodeScopePayload(scopeData);
+    const serialized = JSON.stringify(encoded);
+    if (!serialized || !serialized.length) {
+      throw new Error(`聊天数据文件写入内容为空（${field}），已中止上传`);
+    }
+    const bytes = new TextEncoder().encode(serialized);
+    const byteLength = bytes.byteLength;
+    const fileName = buildChatScopeFileName(field, scopeKey);
+    const encodedBase64 = await bytesToBase64Async(bytes);
+    if (options?.isStale?.()) {
+      const summary = summarizeChatScopePayload(scopeData);
+      return {
+        bytes: byteLength,
+        collections: summary.collections,
+        items: summary.items,
+        path: getCanonicalChatScopeFilePath(field, scopeKey),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    const response = await fetch('/api/files/upload', {
+      method: 'POST',
+      headers: getRequestHeaders(),
+      body: `{"name":${JSON.stringify(fileName)},"data":"${encodedBase64}"}`,
+    });
+    if (!response.ok) {
+      throw new Error(`聊天数据文件写入失败（${field}）：HTTP ${response.status}`);
+    }
+    const result = (await response.json().catch(() => ({}))) as { path?: string };
+    const summary = summarizeChatScopePayload(scopeData);
+    return {
+      bytes: byteLength,
+      collections: summary.collections,
+      items: summary.items,
+      path: normalizeScopeFilePath(result.path || `user/files/${fileName}`),
+      updatedAt: new Date().toISOString(),
+    };
   };
+  const next = previous.catch(() => undefined).then(run);
+  const tracked = next.finally(() => {
+    if (scopeUploadChains.get(id) === tracked) {
+      scopeUploadChains.delete(id);
+    }
+  });
+  scopeUploadChains.set(id, tracked);
+  return next;
+}
+
+class ScopeFileHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 export async function readChatScopeFile(path: string): Promise<unknown> {
@@ -341,10 +394,38 @@ export async function readChatScopeFile(path: string): Promise<unknown> {
   if (!normalized) throw new Error('聊天数据文件路径为空');
   const response = await fetch(`/${normalized}`, { cache: 'no-store' });
   if (!response.ok) {
-    throw new Error(`聊天数据文件读取失败（${normalized}）：HTTP ${response.status}`);
+    throw new ScopeFileHttpError(`聊天数据文件读取失败（${normalized}）：HTTP ${response.status}`, response.status);
   }
-  const raw = await response.json();
+  const text = await response.text();
+  if (!text.trim()) {
+    throw new Error(`聊天数据文件为空（${normalized}，0 字节）`);
+  }
+  const raw = JSON.parse(text) as unknown;
   return decodeScopePayload(raw);
+}
+
+export async function readChatScopeFileWithFallback(
+  field: string,
+  scopeKey: string,
+  path: string,
+): Promise<ResolvedChatScopeFile> {
+  const normalized = normalizeScopeFilePath(path);
+  try {
+    const data = await readChatScopeFile(normalized);
+    return { data, recoveredFromCanonical: false, resolvedPath: normalized };
+  } catch (error) {
+    const canonicalPath = getCanonicalChatScopeFilePath(field, scopeKey);
+    const is404 = error instanceof ScopeFileHttpError && error.status === 404;
+    if (is404 && canonicalPath && canonicalPath !== normalized) {
+      try {
+        const recovered = await readChatScopeFile(canonicalPath);
+        return { data: recovered, recoveredFromCanonical: true, resolvedPath: canonicalPath };
+      } catch {
+        // 固定文件名也不存在时，保留最初指向路径的 404 报错便于排查。
+      }
+    }
+    throw error;
+  }
 }
 
 export async function deleteChatScopeFile(path: string): Promise<void> {
@@ -365,28 +446,38 @@ export async function deleteChatScopeFile(path: string): Promise<void> {
   }
 }
 
-export async function loadChatScopeFileCached(
+export async function loadChatScopeFileResolved(
   field: string,
   scopeKey: string,
   entry: ChatScopedFileEntry,
   pinnedScopeKey?: string,
-): Promise<unknown> {
+): Promise<ResolvedChatScopeFile> {
+  const normalizedPath = normalizeScopeFilePath(entry.path);
   const cached = getCachedChatScopeData(field, scopeKey, entry.path);
   if (typeof cached !== 'undefined') {
-    return cached;
+    return { data: cached, recoveredFromCanonical: false, resolvedPath: normalizedPath };
   }
-  const normalizedPath = normalizeScopeFilePath(entry.path);
   const key = `${field}\0${scopeKey}\0${normalizedPath}`;
   const existing = inFlightLoads.get(key);
   if (existing) return existing;
-  const loader = readChatScopeFile(entry.path)
-    .then(decoded => {
-      setCachedChatScopeData(field, scopeKey, decoded, pinnedScopeKey, normalizedPath, { clone: false });
-      return decoded;
+  const loader = readChatScopeFileWithFallback(field, scopeKey, entry.path)
+    .then(result => {
+      setCachedChatScopeData(field, scopeKey, result.data, pinnedScopeKey, result.resolvedPath, { clone: false });
+      return result;
     })
     .finally(() => {
       if (inFlightLoads.get(key) === loader) inFlightLoads.delete(key);
     });
   inFlightLoads.set(key, loader);
   return loader;
+}
+
+export async function loadChatScopeFileCached(
+  field: string,
+  scopeKey: string,
+  entry: ChatScopedFileEntry,
+  pinnedScopeKey?: string,
+): Promise<unknown> {
+  const result = await loadChatScopeFileResolved(field, scopeKey, entry, pinnedScopeKey);
+  return result.data;
 }

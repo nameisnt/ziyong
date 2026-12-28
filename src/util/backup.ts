@@ -18,7 +18,9 @@ import {
   canUseChatScopedFileApi,
   deleteCachedChatScopeData,
   deleteChatScopeFile,
+  flushAllChatScopeFileUploads,
   isScopeValueEffectivelyEmpty,
+  normalizeScopeFilePath,
   setCachedChatScopeData,
   uploadChatScopeFile,
 } from '@/util/chatScopedFiles';
@@ -252,6 +254,7 @@ async function externalizeStagedChatDomains(
       const field = domain.field;
       const previous = readChatScopedEnvelope(field, currentScopeKey);
       const prevFiles = previous.scopeFiles ?? {};
+      const existingPrevPaths = new Set(Object.values(prevFiles).map(item => normalizeScopeFilePath(item.path)));
       const nextScopeFiles: Record<string, ChatScopedFileEntry> = options.onlyScopeKey ? { ...prevFiles } : {};
       const nextInlineScopes: Record<string, unknown> = options.onlyScopeKey ? { ...previous.scopes } : {};
       const keysToProcess = options.onlyScopeKey
@@ -272,7 +275,9 @@ async function externalizeStagedChatDomains(
         }
         if (canUpload) {
           const uploaded = await uploadChatScopeFile(field, scopeKey, decoded);
-          uploadedPaths.push(uploaded.path);
+          if (!existingPrevPaths.has(normalizeScopeFilePath(uploaded.path))) {
+            uploadedPaths.push(uploaded.path);
+          }
           const oldPath = prevFiles[scopeKey]?.path;
           if (oldPath && oldPath !== uploaded.path) supersededPaths.push(oldPath);
           nextScopeFiles[scopeKey] = uploaded;
@@ -547,6 +552,8 @@ export async function hydrateChatDomainsForBackupExport(
     tolerateMissingFiles?: boolean;
   },
 ) {
+  flushPendingChatScopedDomains();
+  await flushAllChatScopeFileUploads();
   const registeredDomains = getRegisteredPhoneBackupDomains();
   const hydrated: Record<string, unknown> = {};
   for (const domain of registeredDomains) {

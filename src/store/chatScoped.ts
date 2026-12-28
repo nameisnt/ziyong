@@ -6,11 +6,15 @@ import {
   deleteChatScopeFile,
   flushAllChatScopeFileUploads,
   getCachedChatScopeData,
+  getCanonicalChatScopeFilePath,
   getChatScopeWriteSeq,
   isChatScopedFileEntry,
   isScopeValueEffectivelyEmpty,
   loadChatScopeFileCached,
+  loadChatScopeFileResolved,
   nextChatScopeWriteSeq,
+  normalizeScopeFilePath,
+  readChatScopeFileWithFallback,
   renameCachedChatScopeKeys,
   setCachedChatScopeData,
   trackPendingChatScopeUpload,
@@ -41,21 +45,10 @@ const liveScopedDomains = new Set<{
   flushPending: () => void;
   reload: () => void;
 }>();
-const STALE_SCOPE_FILE_CLEANUP_DELAY_MS = 15_000;
+const MAX_INLINE_FALLBACK_BYTES = 256 * 1024;
 const HYDRATION_RETRY_DELAY_MS = 1200;
 const reportedHydrationErrorKeys = new Set<string>();
-
-function scheduleDeferredScopeFileDelete(path: string) {
-  if (!path) return;
-  const run = () => {
-    void deleteChatScopeFile(path);
-  };
-  if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-    window.setTimeout(run, STALE_SCOPE_FILE_CLEANUP_DELAY_MS);
-    return;
-  }
-  setTimeout(run, STALE_SCOPE_FILE_CLEANUP_DELAY_MS);
-}
+const reportedCanonicalRecoveryKeys = new Set<string>();
 
 // 任何一次作用域数据写入都会推进这个版本号，供「用过的作用域」等扫描结果做缓存失效。
 let chatScopedRevision = 0;
@@ -415,7 +408,7 @@ export async function hydrateChatScopedEnvelopeForExport(
     tolerateMissingFiles?: boolean;
   },
 ): Promise<ChatScopedEnvelope> {
-  flushChatScopedDomains();
+  flushPendingChatScopedDomains();
   await flushAllChatScopeFileUploads();
   const currentScopeKey = getCurrentChatScopeKey();
   const envelope = readChatScopedEnvelope(field, currentScopeKey);
@@ -432,8 +425,14 @@ export async function hydrateChatScopedEnvelopeForExport(
     const fileEntry = envelope.scopeFiles?.[key];
     if (fileEntry) {
       try {
-        const decoded = await loadChatScopeFileCached(field, key, fileEntry, currentScopeKey);
-        scopes[key] = klona(decoded);
+        if (key === currentScopeKey) {
+          const resolved = await loadChatScopeFileResolved(field, key, fileEntry, currentScopeKey);
+          scopes[key] = klona(resolved.data);
+        } else {
+          // 历史聊天导出时不写入 scopeCache、也不重复 klona，降低大快照的峰值内存。
+          const resolved = await readChatScopeFileWithFallback(field, key, fileEntry.path);
+          scopes[key] = resolved.data;
+        }
       } catch (error) {
         options?.onFileError?.({ error, field, path: fileEntry.path, scopeKey: key });
         if (!options?.tolerateMissingFiles) throw error;
@@ -480,9 +479,13 @@ export async function writeChatScopedEnvelopeExternalized(
     }
     if (canUpload) {
       try {
-        const uploaded = await uploadChatScopeFile(field, key, decoded);
+        const uploaded = await uploadChatScopeFile(field, key, decoded, {
+          isStale: () => seq !== getChatScopeWriteSeq(field, key),
+        });
         if (seq !== getChatScopeWriteSeq(field, key)) {
-          void deleteChatScopeFile(uploaded.path);
+          if (normalizeScopeFilePath(uploaded.path) !== getCanonicalChatScopeFilePath(field, key)) {
+            void deleteChatScopeFile(uploaded.path);
+          }
           continue;
         }
         const oldPath = prevFiles[key]?.path;
@@ -560,16 +563,18 @@ export async function migrateInlineChatScopesToFiles(fields: readonly string[]) 
       }
       const seq = nextChatScopeWriteSeq(field, key);
       try {
-        const uploaded = await uploadChatScopeFile(field, key, decoded);
+        const uploaded = await uploadChatScopeFile(field, key, decoded, {
+          isStale: () => seq !== getChatScopeWriteSeq(field, key),
+        });
         if (seq !== getChatScopeWriteSeq(field, key)) {
-          void deleteChatScopeFile(uploaded.path);
+          if (normalizeScopeFilePath(uploaded.path) !== getCanonicalChatScopeFilePath(field, key)) {
+            void deleteChatScopeFile(uploaded.path);
+          }
           continue;
         }
-        const oldPath = nextScopeFiles[key]?.path;
         nextScopeFiles[key] = uploaded;
         delete nextScopes[key];
         setCachedChatScopeData(field, key, decoded, currentScopeKey, uploaded.path);
-        if (oldPath && oldPath !== uploaded.path) scheduleDeferredScopeFileDelete(oldPath);
         changed = true;
         migratedScopes += 1;
         freedBytes += inlineBytes;
@@ -811,13 +816,13 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     loadToken += 1;
     const token = loadToken;
     loading.value = true;
-    void loadChatScopeFileCached(options.field, fileScopeKey, entry, targetScopeKey)
-      .then(decoded => {
+    void loadChatScopeFileResolved(options.field, fileScopeKey, entry, targetScopeKey)
+      .then(resolved => {
         if (token !== loadToken || scopeKey.value !== targetScopeKey) return;
         const defaultData = options.createDefault();
         hydrating.value = true;
         configError.value = '';
-        const parsed = parseScopeData(decoded, fileScopeKey, defaultData, true);
+        const parsed = parseScopeData(resolved.data, fileScopeKey, defaultData, true);
         if (!configError.value) {
           data.value = parsed;
           dirty = false;
@@ -825,7 +830,26 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
           if (!isSameAsDefaultScope(parsed, defaultData)) {
             markLegacyScopesMigrated(targetScopeKey);
           }
-          setCachedChatScopeData(options.field, targetScopeKey, parsed, targetScopeKey, entry.path, { clone: false });
+          setCachedChatScopeData(options.field, targetScopeKey, parsed, targetScopeKey, resolved.resolvedPath, {
+            clone: false,
+          });
+          if (resolved.recoveredFromCanonical && envelope.value.scopeFiles?.[fileScopeKey]) {
+            envelope.value.scopeFiles = {
+              ...envelope.value.scopeFiles,
+              [fileScopeKey]: {
+                ...envelope.value.scopeFiles[fileScopeKey],
+                path: resolved.resolvedPath,
+                updatedAt: new Date().toISOString(),
+              },
+            };
+            persistEnvelope();
+            const recoveryKey = `${options.field}\0${fileScopeKey}\0${resolved.resolvedPath}`;
+            if (!reportedCanonicalRecoveryKeys.has(recoveryKey)) {
+              reportedCanonicalRecoveryKeys.add(recoveryKey);
+              const notifyInfo = getOptionalGlobalValue<{ info?: (message: string) => void }>('toastr')?.info;
+              notifyInfo?.(`检测到旧数据索引失效，已自动从固定文件恢复并修复索引（${resolved.resolvedPath}）`);
+            }
+          }
         }
         hydrating.value = false;
         loading.value = false;
@@ -976,12 +1000,16 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
           await yieldToMainThread();
           if (seq !== getChatScopeWriteSeq(options.field, targetScopeKey)) return;
         }
-        const uploaded = await uploadChatScopeFile(options.field, targetScopeKey, snapshot);
+        const uploaded = await uploadChatScopeFile(options.field, targetScopeKey, snapshot, {
+          isStale: () => seq !== getChatScopeWriteSeq(options.field, targetScopeKey),
+        });
         if (seq !== getChatScopeWriteSeq(options.field, targetScopeKey)) {
-          void deleteChatScopeFile(uploaded.path);
+          // 固定文件名 -v2.json 由多次写入共用，绝不能因为被新写入取代就删掉它。
+          if (normalizeScopeFilePath(uploaded.path) !== getCanonicalChatScopeFilePath(options.field, targetScopeKey)) {
+            void deleteChatScopeFile(uploaded.path);
+          }
           return;
         }
-        const oldPath = envelope.value.scopeFiles?.[targetScopeKey]?.path;
         envelope.value.scopeFiles = {
           ...(envelope.value.scopeFiles ?? {}),
           [targetScopeKey]: uploaded,
@@ -994,19 +1022,31 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
         }
         updateCachedChatScopePath(options.field, targetScopeKey, uploaded.path);
         persistEnvelope();
-        if (oldPath && oldPath !== uploaded.path) {
-          // 旧版随机后缀文件名在迁移到固定文件名后延迟清理，确保 settings.json 先完成落盘，
-          // 避免强退/卡死时旧文件已删而 settings.json 仍指向旧路径导致 404。
-          scheduleDeferredScopeFileDelete(oldPath);
-        }
       } catch (error) {
         if (seq !== getChatScopeWriteSeq(options.field, targetScopeKey)) return;
-        console.warn(`[tavern-phone] Scope file upload failed for ${options.field}/${targetScopeKey}, keeping inline:`, error);
-        envelope.value.scopes = {
-          ...envelope.value.scopes,
-          [targetScopeKey]: encodeScopePayload(snapshot),
-        };
-        persistEnvelope();
+        const hasExistingFile = Boolean(envelope.value.scopeFiles?.[targetScopeKey]);
+        if (!hasExistingFile) {
+          const encoded = encodeScopePayload(snapshot);
+          const approxBytes = new TextEncoder().encode(JSON.stringify(encoded)).byteLength;
+          if (approxBytes <= MAX_INLINE_FALLBACK_BYTES) {
+            console.warn(
+              `[tavern-phone] Scope file upload failed for ${options.field}/${targetScopeKey}, keeping small payload inline:`,
+              error,
+            );
+            envelope.value.scopes = {
+              ...envelope.value.scopes,
+              [targetScopeKey]: encoded,
+            };
+            persistEnvelope();
+            return;
+          }
+        }
+        // 大体积或已独立落盘的数据上传失败时绝不回灌进 settings.json，避免把 settings.json 重新撑爆。
+        if (scopeKey.value === targetScopeKey) dirty = true;
+        console.error(`[tavern-phone] Scope file upload failed for ${options.field}/${targetScopeKey}:`, error);
+        const notifyError = getOptionalGlobalValue<{ error?: (message: string) => void }>('toastr')?.error;
+        const detail = error instanceof Error ? error.message : '独立文件写入失败';
+        notifyError?.(`${detail}；未回写到 settings.json 以防膨胀，当前修改暂留内存，请稍后重试`);
       }
     })();
     trackPendingChatScopeUpload(options.field, targetScopeKey, task);
@@ -1173,7 +1213,7 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
     field: options.field,
     flush: persistCurrentScope,
     flushPending: () => {
-      if (persistTimer !== null) persistCurrentScope();
+      if (dirty || persistTimer !== null) persistCurrentScope();
     },
     reload: rehydrateFromSettings,
   };
