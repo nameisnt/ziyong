@@ -6,14 +6,25 @@ import { runInNewContext } from 'node:vm';
 import { createSourceFile, isFunctionDeclaration, ScriptTarget, transpileModule, ModuleKind } from 'typescript';
 
 const read = path => readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
-async function moduleAt(path) {
-  const code = transpileModule(await read(path), {
+async function moduleUrlAt(path, replacements = []) {
+  let code = transpileModule(await read(path), {
     compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ESNext },
   }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+  for (const [from, to] of replacements) {
+    code = code.replaceAll(from, to);
+  }
+  return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+}
+async function moduleAt(path, replacements = []) {
+  return import(await moduleUrlAt(path, replacements));
 }
 const { deleteContentRegexUsages, contentRegexUsageKey: key } = await moduleAt('src/util/regexDisplay.ts');
-const { removeContentVersion, resolveContentVersion } = await moduleAt('src/util/contentVersions.ts');
+const contentVersionsUrl = await moduleUrlAt('src/util/contentVersions.ts');
+const { removeContentVersion, resolveContentVersion } = await import(contentVersionsUrl);
+const { isContentVersionFavorited, materializeContentVersionFavorites } = await moduleAt(
+  'src/util/contentVersionFavorites.ts',
+  [["from '@/util/contentVersions'", `from '${contentVersionsUrl}'`]],
+);
 async function functionsAt(path, names, context) {
   const ast = createSourceFile(path, await read(path), ScriptTarget.Latest, true);
   const functions = [];
@@ -81,6 +92,8 @@ for (const [app, path, deleteOne, deleteVersion, deleteParent, collection] of [
       },
       useRegexDisplayStore: () => regexStore,
       resolveContentVersion,
+      isContentVersionFavorited,
+      materializeContentVersionFavorites,
     };
     const applyFunction = {
       theater: 'applyEntryVersion',
@@ -146,6 +159,7 @@ test('splitting a theater version removes only its old identity selection', asyn
     nowIso: () => 'now',
     createId: () => 'split',
     removeContentVersion,
+    materializeContentVersionFavorites,
     useRegexDisplayStore: () => ({ deleteContentUsages: (app, ids) => deleteContentRegexUsages(usages, app, ids) }),
   });
   const result = methods.splitEntryVersion('e', 'v1');

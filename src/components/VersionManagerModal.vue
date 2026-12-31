@@ -84,6 +84,9 @@
               >
                 {{ t`续写中` }}
               </span>
+              <span v-if="version.favorite" class="pc-version-badge favorite">
+                {{ t`已收藏` }}
+              </span>
               <span v-if="reasoningBytes(version) > 0" class="pc-version-badge reasoning">
                 {{ t`思维链 ${formatBytes(reasoningBytes(version))}` }}
               </span>
@@ -139,6 +142,7 @@ import { usePhoneStore } from '@/store/phone';
 export interface VersionManagerItem {
   content?: string;
   createdAt?: string;
+  favorite?: boolean;
   generationRecord?: {
     reasoning?: string;
   };
@@ -398,6 +402,11 @@ async function confirmDeleteVersions() {
 .pc-version-badge.current {
   background: color-mix(in srgb, var(--pc-theme-accent) 18%, transparent);
   color: var(--pc-theme-accent);
+}
+
+.pc-version-badge.favorite {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #b45309;
 }
 
 .pc-version-badge.reasoning {

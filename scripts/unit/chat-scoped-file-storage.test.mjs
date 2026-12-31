@@ -200,10 +200,16 @@ test('deleteContentVersions and clearContentVersionReasonings support selective 
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     }).outputText,
   ).toString('base64')}`;
+  const versionFavoritesUrl = `data:text/javascript;base64,${Buffer.from(
+    ts.transpileModule(await readFile(new URL('../../src/util/contentVersionFavorites.ts', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText.replaceAll("from '@/util/contentVersions'", `from '${versionsUrl}'`),
+  ).toString('base64')}`;
   void versionsMod;
   const storeUtil = await loadTsModule('../../src/util/contentVersionStore.ts', [
     ["import type { ContentVersionBase } from '@/type/contentVersion';", ''],
     ["from '@/util/contentVersions'", `from '${versionsUrl}'`],
+    ["from '@/util/contentVersionFavorites'", `from '${versionFavoritesUrl}'`],
   ]);
 
   const holder = {

@@ -71,7 +71,7 @@
       v-else-if="route.page === 'thread' && activeBoard && activeThread && viewedForumThread"
       :board-name="activeBoard.name"
       :displayed-content="displayedForumContent"
-      :favorite="activeThread.favorite"
+      :favorite="viewedForumThread.favorite"
       :replies="displayedReplies"
       :thread="viewedForumThread"
       :versions="activeThread.versions"
@@ -82,7 +82,7 @@
       @clear-version-reasonings="clearForumVersionReasonings(activeBoard.id, activeThread.id, $event)"
       @delete-versions="removeForumVersions(activeBoard.id, activeThread.id, $event)"
       @edit="openEditThread(activeBoard.id, activeThread.id, viewedForumVersionId)"
-      @favorite="forum.toggleFavorite(activeBoard.id, activeThread.id)"
+      @favorite="forum.toggleFavorite(activeBoard.id, activeThread.id, viewedForumVersionId)"
       @generate-replies="openGenerateReplies(activeBoard.id, activeThread.id)"
       @remove="removeThread(activeBoard.id, activeThread.id)"
       @rewrite="openRewriteThread"
@@ -222,6 +222,7 @@ import { resolveHiddenGenerationReplay } from '@/util/hiddenGenerationRecord';
 import { usePreviewDraftPersistence } from '@/util/previewDrafts';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { isContentVersionFavorited } from '@/util/contentVersionFavorites';
 import { useInvalidRouteFallback } from '@/util/routeFallback';
 import { updateGenerationRecordReasoning } from '@/util/generationReasoning';
 import { storeToRefs } from 'pinia';
@@ -389,6 +390,7 @@ const viewedForumThread = computed(() => {
         ...thread,
         author: version.author,
         content: version.content,
+        favorite: isContentVersionFavorited(thread, version.id),
         generationRecord: version.generationRecord,
         generationReplay: version.generationReplay,
         replies: version.replies,

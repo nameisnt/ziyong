@@ -11,6 +11,10 @@ import {
 } from '@/type/extra';
 import { createContentVersion, resolveContentVersion } from '@/util/contentVersions';
 import {
+  isContentVersionFavorited,
+  toggleContentVersionFavorite,
+} from '@/util/contentVersionFavorites';
+import {
   activateContentVersion,
   appendContentVersion,
   clearContentVersionReasonings,
@@ -197,6 +201,7 @@ export const useExtrasStore = defineStore('extras', () => {
     if (version) {
       chapter.title = version.title;
       chapter.content = version.content;
+      chapter.favorite = isContentVersionFavorited(chapter, version.id);
     }
     if (withRecords) chapter.generationRecords = resolveExtraChapterGenerationRecords(chapter).slice(-10);
     chapter.updatedAt = nowIso();
@@ -310,12 +315,12 @@ export const useExtrasStore = defineStore('extras', () => {
     book.updatedAt = nowIso();
   }
 
-  function toggleFavorite(bookId: string, chapterId: string) {
+  function toggleFavorite(bookId: string, chapterId: string, versionId = '') {
     const book = getBook(bookId);
     const chapter = getChapter(bookId, chapterId);
     if (!book || !chapter) return;
     const timestamp = nowIso();
-    chapter.favorite = !chapter.favorite;
+    toggleContentVersionFavorite(chapter, versionId, timestamp);
     book.updatedAt = timestamp;
   }
 

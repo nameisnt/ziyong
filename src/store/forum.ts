@@ -10,6 +10,10 @@ import {
 } from '@/type/forum';
 import { createContentVersion, resolveContentVersion } from '@/util/contentVersions';
 import {
+  isContentVersionFavorited,
+  toggleContentVersionFavorite,
+} from '@/util/contentVersionFavorites';
+import {
   activateContentVersion,
   appendContentVersion,
   clearContentVersionReasonings,
@@ -146,6 +150,7 @@ export const useForumStore = defineStore('forum', () => {
       author: thread.author,
       cleanup: input.cleanup ?? captureContentCleanupSnapshot(),
       content: thread.content,
+      favorite: thread.favorite,
       generationRecord: thread.generationRecord,
       generationReplay: thread.generationReplay,
       origin: 'original',
@@ -184,6 +189,7 @@ export const useForumStore = defineStore('forum', () => {
       thread.author = version.author;
       thread.title = version.title;
       thread.content = version.content;
+      thread.favorite = isContentVersionFavorited(thread, version.id);
       thread.generationRecord = version.generationRecord;
       thread.generationReplay = version.generationReplay;
       thread.replies = (version.replies || thread.replies).map(reply => ({ ...reply }));
@@ -302,12 +308,12 @@ export const useForumStore = defineStore('forum', () => {
     board.updatedAt = nowIso();
   }
 
-  function toggleFavorite(boardId: string, threadId: string) {
+  function toggleFavorite(boardId: string, threadId: string, versionId = '') {
     const board = getBoard(boardId);
     const thread = getThread(boardId, threadId);
     if (!board || !thread) return;
     const timestamp = nowIso();
-    thread.favorite = !thread.favorite;
+    toggleContentVersionFavorite(thread, versionId, timestamp);
     board.updatedAt = timestamp;
   }
 

@@ -4,6 +4,11 @@ import { createFailedDraftCollection } from '@/store/failedDrafts';
 import { TheaterScopeDataSchema, type TheaterEntry, type TheaterEntryVersion } from '@/type/theater';
 import { createContentVersion, removeContentVersion, resolveContentVersion } from '@/util/contentVersions';
 import {
+  isContentVersionFavorited,
+  materializeContentVersionFavorites,
+  toggleContentVersionFavorite,
+} from '@/util/contentVersionFavorites';
+import {
   activateContentVersion,
   appendContentVersion,
   clearContentVersionReasonings,
@@ -147,6 +152,7 @@ export const useTheaterStore = defineStore('theater', () => {
     if (version) {
       entry.title = version.title;
       entry.content = version.content;
+      entry.favorite = isContentVersionFavorited(entry, version.id);
       entry.renderMode = version.renderMode;
       entry.generationRecord = version.generationRecord;
       entry.generationReplay = version.generationReplay;
@@ -245,15 +251,17 @@ export const useTheaterStore = defineStore('theater', () => {
     const entry = getEntry(entryId);
     const version = entry?.versions.find(item => item.id === versionId);
     if (!entry || !version || entry.versions.length <= 1) return null;
+    materializeContentVersionFavorites(entry);
     const remaining = removeContentVersion(entry.versions, entry.activeVersionId, versionId);
     if (!remaining) return null;
     useRegexDisplayStore().deleteContentUsages('theater', [entryId, versionId]);
     const timestamp = nowIso();
+    const versionFavorited = Boolean(version.favorite);
     const splitEntry: TheaterEntry = {
       id: createId('theater_entry'),
       title: version.title,
       content: version.content,
-      favorite: false,
+      favorite: versionFavorited,
       createdAt: version.createdAt,
       updatedAt: timestamp,
       typeId: entry.typeId,
@@ -262,12 +270,13 @@ export const useTheaterStore = defineStore('theater', () => {
       generationRecord: version.generationRecord,
       generationReplay: version.generationReplay,
       activeVersionId: version.id,
-      versions: [{ ...version }],
+      versions: [{ ...version, favorite: versionFavorited }],
     };
     entry.versions = remaining.versions;
     entry.activeVersionId = remaining.activeVersionId;
     entry.title = remaining.activeVersion.title;
     entry.content = remaining.activeVersion.content;
+    entry.favorite = Boolean(remaining.activeVersion.favorite);
     entry.renderMode = remaining.activeVersion.renderMode;
     entry.generationRecord = remaining.activeVersion.generationRecord;
     entry.generationReplay = remaining.activeVersion.generationReplay;
@@ -293,10 +302,10 @@ export const useTheaterStore = defineStore('theater', () => {
     useRegexDisplayStore().deleteContentUsages('theater', [entryId]);
   }
 
-  function toggleFavorite(entryId: string) {
+  function toggleFavorite(entryId: string, versionId = '') {
     const entry = getEntry(entryId);
     if (!entry) return;
-    entry.favorite = !entry.favorite;
+    toggleContentVersionFavorite(entry, versionId, nowIso());
   }
 
   function updateFailedDraftRenderMode(draftId: string, renderMode: TheaterEntry['renderMode']) {

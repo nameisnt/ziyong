@@ -1110,6 +1110,7 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
 
   function schedulePersistCurrentScope() {
     dirty = true;
+    chatScopedRevision += 1;
     if (persistTimer !== null) window.clearTimeout(persistTimer);
     persistTimer = window.setTimeout(() => commitCurrentScope(false), 900);
   }
@@ -1125,12 +1126,15 @@ export function useChatScopedDomain<T>(options: { field: string; schema: ZodType
 
   function switchScope(nextScopeKey: string) {
     if (nextScopeKey === scopeKey.value) {
+      if (loading.value) return;
+      if (!configError.value && !isSameAsDefaultScope(writeTracker.toPlainRoot(rawData.value))) {
+        return;
+      }
       const latestEnvelope = readChatScopedEnvelope(options.field, nextScopeKey);
       const latestFile = latestEnvelope.scopeFiles?.[nextScopeKey];
       const shouldRetryCurrent =
-        !loading.value &&
-        (Boolean(configError.value) ||
-          (Boolean(latestFile) && isSameAsDefaultScope(writeTracker.toPlainRoot(rawData.value))));
+        Boolean(configError.value) ||
+        (Boolean(latestFile) && isSameAsDefaultScope(writeTracker.toPlainRoot(rawData.value)));
       if (!shouldRetryCurrent) return;
       envelope.value = latestEnvelope;
       hydrating.value = true;

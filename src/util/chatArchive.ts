@@ -59,6 +59,11 @@ export function buildChatScopeKey(kind: 'char' | 'group', ownerId: string, chatI
 }
 
 let usedScopesCache: { currentScopeKey: string; revision: number; value: ChatScopeRef[] } | null = null;
+let domainsReaderCache: {
+  currentScopeKey: string;
+  reader: ReturnType<typeof createChatArchiveDomainReader>;
+  revision: number;
+} | null = null;
 
 export function getUsedChatArchiveScopes() {
   // 逐 App、逐作用域扫描的成本随存档数量线性增长，结果只依赖「作用域数据版本 + 当前聊天」。
@@ -146,7 +151,20 @@ export function createChatArchiveDomainReader() {
 }
 
 export function getChatArchiveDomains(scopeKey: string) {
-  return createChatArchiveDomainReader().getDomains(scopeKey);
+  const currentScopeKey = getCurrentChatScopeKey();
+  const revision = getChatScopedRevision();
+  if (
+    !domainsReaderCache ||
+    domainsReaderCache.currentScopeKey !== currentScopeKey ||
+    domainsReaderCache.revision !== revision
+  ) {
+    domainsReaderCache = {
+      currentScopeKey,
+      reader: createChatArchiveDomainReader(),
+      revision,
+    };
+  }
+  return domainsReaderCache.reader.getDomains(scopeKey);
 }
 
 function mergeChatArchiveDomains(domains: ChatArchiveDomain[]) {

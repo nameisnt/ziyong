@@ -15,7 +15,7 @@
       version-entity-label="小剧场"
       version-management-enabled
       :inherited-display-rule-ids="prompts.getTypePrompt(entry.typeId ?? '')?.displayRuleIds ?? []"
-      :favorite-active="entry.favorite"
+      :favorite-active="viewedEntry.favorite"
       :next-disabled="!nextEntryId"
       :previous-disabled="!previousEntryId"
       :reasoning="viewedEntry.generationRecord?.reasoning"

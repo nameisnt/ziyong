@@ -5,6 +5,7 @@ const MIN_REMEMBERED_SCROLL_TOP = 16;
 let loaded = false;
 let dirty = false;
 let lifecycleListenersBound = false;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
 const scrollPositions = new Map<string, number>();
 
 function ensureLoaded() {
@@ -27,6 +28,10 @@ function ensureLoaded() {
 }
 
 function syncToSessionStorage() {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   dirty = false;
   if (typeof sessionStorage === 'undefined') return;
   try {
@@ -50,6 +55,18 @@ function ensureLifecycleFlushBound() {
 export function flushReaderScrollMemory() {
   if (!dirty) return;
   syncToSessionStorage();
+}
+
+export function scheduleFlushReaderScrollMemory() {
+  if (!dirty || flushTimer !== null) return;
+  if (typeof setTimeout !== 'function') {
+    flushReaderScrollMemory();
+    return;
+  }
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushReaderScrollMemory();
+  }, 0);
 }
 
 export function buildReaderScrollKey(appId: string, identity: ReadonlyArray<string | number>): string {

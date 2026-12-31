@@ -8,6 +8,10 @@ import {
   resolveContentVersion,
 } from '@/util/contentVersions';
 import {
+  isContentVersionFavorited,
+  toggleContentVersionFavorite,
+} from '@/util/contentVersionFavorites';
+import {
   activateContentVersion,
   appendContentVersion,
   clearContentVersionReasonings,
@@ -78,6 +82,7 @@ export const useDiaryStore = defineStore('diary', () => {
     if (!version) return;
     entry.title = version.title;
     entry.content = version.content;
+    entry.favorite = isContentVersionFavorited(entry, version.id);
     entry.generationRecord = version.generationRecord ?? entry.generationRecord;
   }
 
@@ -91,6 +96,7 @@ export const useDiaryStore = defineStore('diary', () => {
           () => ({
             content: entry.content,
             createdAt: entry.createdAt,
+            favorite: entry.favorite,
             generationRecord: entry.generationRecord,
             title: entry.title,
           }),
@@ -360,12 +366,12 @@ export const useDiaryStore = defineStore('diary', () => {
     book.updatedAt = nowIso();
   }
 
-  function toggleFavorite(bookId: string, entryId: string) {
+  function toggleFavorite(bookId: string, entryId: string, versionId = '') {
     const book = getBook(bookId);
     const entry = getEntry(bookId, entryId);
     if (!book || !entry) return;
     const timestamp = nowIso();
-    entry.favorite = !entry.favorite;
+    toggleContentVersionFavorite(entry, versionId, timestamp);
     book.updatedAt = timestamp;
   }
 

@@ -1,9 +1,11 @@
 import type { ContentVersionBase } from '@/type/contentVersion';
 import { createContentVersion, ensureContentVersions, removeContentVersion } from '@/util/contentVersions';
+import { materializeContentVersionFavorites } from '@/util/contentVersionFavorites';
 
 /** 带版本的记录：正文、标题等展示字段从当前版本同步而来。 */
 export interface VersionedContentHolder<TVersion extends ContentVersionBase> {
   activeVersionId: string;
+  favorite?: boolean;
   versions: TVersion[];
 }
 
@@ -28,8 +30,16 @@ export function appendContentVersion<TVersion extends ContentVersionBase>(
   prefix: string,
   options: AppendVersionOptions<TVersion>,
 ): TVersion {
+  const hadNoVersions = holder.versions.length === 0;
+  materializeContentVersionFavorites(holder);
   const state = ensureContentVersions<TVersion>(holder.versions, holder.activeVersionId, options.createOriginal, prefix);
-  const version = createContentVersion<TVersion>(prefix, options.buildVersion());
+  if (hadNoVersions && holder.favorite && state.versions[0] && typeof state.versions[0].favorite !== 'boolean') {
+    state.versions[0].favorite = true;
+  }
+  const version = createContentVersion<TVersion>(prefix, {
+    ...options.buildVersion(),
+    favorite: false,
+  });
   holder.versions = [...state.versions, version];
   holder.activeVersionId = version.id;
   options.onVersionsChanged?.(holder.versions);
@@ -45,6 +55,7 @@ export function activateContentVersion<TVersion extends ContentVersionBase>(
 ): TVersion | null {
   const version = holder.versions.find(item => item.id === versionId);
   if (!version) return null;
+  materializeContentVersionFavorites(holder);
   holder.activeVersionId = version.id;
   syncFromVersion(version);
   return version;
@@ -76,6 +87,7 @@ export function deleteContentVersion<TVersion extends ContentVersionBase>(
   syncFromVersion: (version: TVersion) => void,
   options: DeleteVersionOptions = {},
 ): TVersion | null {
+  materializeContentVersionFavorites(holder);
   const state = removeContentVersion(holder.versions, holder.activeVersionId, versionId);
   if (!state) return null;
   options.onVersionRemoved?.(versionId);
@@ -93,6 +105,7 @@ export function keepOnlyContentVersion<TVersion extends ContentVersionBase>(
   options: DeleteVersionOptions = {},
 ): { keptVersion: TVersion; removedCount: number } | null {
   if (holder.versions.length <= 1) return null;
+  materializeContentVersionFavorites(holder);
   const kept = holder.versions.find(item => item.id === keepVersionId);
   if (!kept) return null;
   const removed = holder.versions.filter(item => item.id !== keepVersionId);
@@ -111,6 +124,7 @@ export function deleteContentVersions<TVersion extends ContentVersionBase>(
   options: DeleteVersionOptions = {},
 ): { activeVersion: TVersion; removedCount: number } | null {
   if (holder.versions.length <= 1 || !removeIds.length) return null;
+  materializeContentVersionFavorites(holder);
   const removeSet = new Set(removeIds);
   const removed = holder.versions.filter(item => removeSet.has(item.id));
   if (!removed.length) return null;

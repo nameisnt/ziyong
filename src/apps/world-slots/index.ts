@@ -37,9 +37,8 @@ function slotContent(slot: WorldSlot) {
 }
 
 function createWorldSlotsArchiveDomain(raw: unknown): PhoneArchiveDomain {
-  const data = WorldSlotsScopeDataSchema.safeParse(raw).success
-    ? WorldSlotsScopeDataSchema.parse(raw)
-    : WorldSlotsScopeDataSchema.parse({});
+  const parsed = WorldSlotsScopeDataSchema.safeParse(raw);
+  const data = parsed.success ? parsed.data : WorldSlotsScopeDataSchema.parse({});
   return {
     appId: 'world-slots',
     label: '世界书槽位',

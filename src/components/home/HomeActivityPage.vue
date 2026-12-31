@@ -71,6 +71,7 @@ async function refreshActivityItems() {
 
 watch(viewingScopeKey, () => void refreshActivityItems(), { immediate: true });
 watch([taskActivityRevision, draftActivityRevision], () => void refreshActivityItems());
+onActivated(() => void refreshActivityItems());
 </script>
 
 <style scoped>

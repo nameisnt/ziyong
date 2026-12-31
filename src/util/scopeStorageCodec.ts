@@ -517,14 +517,19 @@ export function keepOnlyActiveVersionsInScope(scopeData: unknown): {
     if (Array.isArray(node.versions) && node.versions.length > 1) {
       const active = findActiveVersion(node);
       if (active) {
+        const hasExplicitFavorite = node.versions.some(ver => isRecord(ver) && typeof ver.favorite === 'boolean');
         for (const ver of node.versions) {
           if (ver === active) continue;
           removedCount += 1;
           freedBytes += encoder.encode(JSON.stringify(ver)).byteLength;
         }
+        if (!hasExplicitFavorite && node.favorite === true) {
+          active.favorite = true;
+        }
         node.versions = [active];
         if (typeof active.id === 'string') node.activeVersionId = active.id;
         if (typeof active.content === 'string') node.content = active.content;
+        if (typeof node.favorite === 'boolean') node.favorite = Boolean(active.favorite);
         if (Array.isArray(active.replies)) node.replies = structuredClone(active.replies);
         if (isRecord(active.generationRecord)) {
           node.generationRecord = structuredClone(active.generationRecord);

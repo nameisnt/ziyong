@@ -17,10 +17,15 @@ function toDataUrl(code) {
 }
 
 const versionsUrl = toDataUrl(await transpile('../../src/util/contentVersions.ts'));
-const storeCode = (await transpile('../../src/util/contentVersionStore.ts')).replace(
-  "'@/util/contentVersions'",
-  `'${versionsUrl}'`,
+const versionFavoritesUrl = toDataUrl(
+  (await transpile('../../src/util/contentVersionFavorites.ts')).replace(
+    "'@/util/contentVersions'",
+    `'${versionsUrl}'`,
+  ),
 );
+const storeCode = (await transpile('../../src/util/contentVersionStore.ts'))
+  .replace("'@/util/contentVersions'", `'${versionsUrl}'`)
+  .replace("'@/util/contentVersionFavorites'", `'${versionFavoritesUrl}'`);
 const { appendContentVersion, activateContentVersion, updateContentVersion, deleteContentVersion } = await import(
   toDataUrl(storeCode)
 );

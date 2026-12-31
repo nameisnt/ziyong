@@ -57,7 +57,7 @@
       @delete="removeEntry(activeBook.id, activeEntry.id)"
       @delete-versions="removeSummaryVersions(activeBook.id, activeEntry.id, $event)"
       @edit="openEditEntry(activeBook.id, activeEntry.id)"
-      @favorite="summary.toggleFavorite(activeBook.id, activeEntry.id)"
+      @favorite="summary.toggleFavorite(activeBook.id, activeEntry.id, viewedEntryVersionId)"
       @next="openEntry(activeBook.id, nextEntryId, true)"
       @previous="openEntry(activeBook.id, previousEntryId, true)"
       @rewrite="openRewriteEntry"
@@ -274,6 +274,7 @@ import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { completeFailedDraftReparse, readFailedDraftTarget } from '@/util/failedDraftReparse';
 import { resolveGenerationReplayReferences, restoreGenerationReplayDraft } from '@/util/generationReplay';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { isContentVersionFavorited } from '@/util/contentVersionFavorites';
 import { updateGenerationRecordReasoning } from '@/util/generationReasoning';
 import { storeToRefs } from 'pinia';
 import { reportFailure } from '@/util/feedback';
@@ -454,6 +455,7 @@ const viewedEntry = computed(() => {
   return {
     ...entry,
     content: version.content,
+    favorite: isContentVersionFavorited(entry, version.id),
     generationRecord: version.generationRecord,
     title: version.title,
   };

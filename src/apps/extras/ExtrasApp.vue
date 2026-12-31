@@ -86,7 +86,7 @@
       @delete="removeChapter(activeBook.id, activeChapter.id)"
       @delete-versions="removeExtrasVersions(activeBook.id, activeChapter.id, $event)"
       @edit="openEditChapter(activeBook.id, activeChapter.id, viewedChapterVersionId)"
-      @favorite="extras.toggleFavorite(activeBook.id, activeChapter.id)"
+      @favorite="extras.toggleFavorite(activeBook.id, activeChapter.id, viewedChapterVersionId)"
       @next="openChapter(activeBook.id, chapterNextId || '', true)"
       @previous="openChapter(activeBook.id, chapterPrevId || '', true)"
       @rewrite="openGenerateChapter(activeBook.id, activeChapter.id, viewedChapterVersionId)"
@@ -259,6 +259,7 @@ import { usePreviewDraftPersistence } from '@/util/previewDrafts';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { buildRegexRuleOptions, getRegexRulesByOperation } from '@/util/regexDisplay';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { isContentVersionFavorited } from '@/util/contentVersionFavorites';
 import { buildExtraHistoryContext, getSummarizableChapters } from '@/util/extrasSummary';
 import { resolveExtraChapterGenerationRecords } from '@/util/extraGenerationRecords';
 import { useInvalidRouteFallback } from '@/util/routeFallback';
@@ -467,7 +468,13 @@ const viewedChapter = computed<ExtraChapter | null>(() => {
   const chapter = activeChapter.value;
   const version = viewedChapterVersion.value;
   return chapter && version
-    ? { ...chapter, content: version.content, generationRecord: version.generationRecord, title: version.title }
+    ? {
+        ...chapter,
+        content: version.content,
+        favorite: isContentVersionFavorited(chapter, version.id),
+        generationRecord: version.generationRecord,
+        title: version.title,
+      }
     : chapter;
 });
 

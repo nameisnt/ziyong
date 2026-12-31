@@ -14,6 +14,10 @@ import {
   updateContentVersion,
 } from '@/util/contentVersionStore';
 import { createContentVersion, ensureContentVersions, resolveContentVersion } from '@/util/contentVersions';
+import {
+  isContentVersionFavorited,
+  toggleContentVersionFavorite,
+} from '@/util/contentVersionFavorites';
 import { validateInplace } from '@/util/zod';
 
 export const summaryField = 'sillytavern_phone_summaries';
@@ -70,6 +74,7 @@ export const useSummaryStore = defineStore('summary', () => {
     if (!version) return;
     entry.title = version.title;
     entry.content = version.content;
+    entry.favorite = isContentVersionFavorited(entry, version.id);
     entry.generationRecord = version.generationRecord;
     entry.updatedAt = nowIso();
   }
@@ -84,6 +89,7 @@ export const useSummaryStore = defineStore('summary', () => {
           () => ({
             cleanup: captureContentCleanupSnapshot(),
             content: entry.content,
+            favorite: entry.favorite,
             generationRecord: entry.generationRecord,
             title: entry.title,
           }),
@@ -304,12 +310,12 @@ export const useSummaryStore = defineStore('summary', () => {
     book.updatedAt = nowIso();
   }
 
-  function toggleFavorite(bookId: string, entryId: string) {
+  function toggleFavorite(bookId: string, entryId: string, versionId = '') {
     const book = getBook(bookId);
     const entry = getEntry(bookId, entryId);
     if (!book || !entry) return;
     const timestamp = nowIso();
-    entry.favorite = !entry.favorite;
+    toggleContentVersionFavorite(entry, versionId, timestamp);
     entry.updatedAt = timestamp;
     book.updatedAt = timestamp;
   }

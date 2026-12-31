@@ -432,6 +432,9 @@ const folderDrag = reactive({
 const suppressHomeClickUntil = ref(0);
 const activeHomeGroupId = ref('');
 const appSearch = ref('');
+const debouncedContentSearchQuery = ref('');
+let contentSearchTimer: ReturnType<typeof window.setTimeout> | null = null;
+const HOME_SUBTITLE_APP_IDS = new Set(['summary', 'diary', 'extras', 'forum', 'theater', 'letters']);
 const folderCreateDialogRef = ref<HTMLElement | null>(null);
 const folderCreateOpen = ref(false);
 const folderCreateName = ref('');
@@ -526,7 +529,27 @@ const homeSections = computed(() => {
 });
 const homeContentSearch = computed(() => {
   void viewingScopeKey.value;
-  return appSearch.value.trim() ? searchCurrentChatHomeContent(appSearch.value) : { items: [], total: 0 };
+  const query = debouncedContentSearchQuery.value.trim();
+  return query ? searchCurrentChatHomeContent(query) : { items: [], total: 0 };
+});
+
+function clearContentSearchTimer() {
+  if (contentSearchTimer === null) return;
+  window.clearTimeout(contentSearchTimer);
+  contentSearchTimer = null;
+}
+
+watch(appSearch, nextQuery => {
+  clearContentSearchTimer();
+  const trimmed = nextQuery.trim();
+  if (!trimmed) {
+    debouncedContentSearchQuery.value = '';
+    return;
+  }
+  contentSearchTimer = window.setTimeout(() => {
+    contentSearchTimer = null;
+    debouncedContentSearchQuery.value = appSearch.value;
+  }, 180);
 });
 const homeArchiveDomains = ref(getChatArchiveDomains(viewingScopeKey.value));
 const homeArchiveDomainByApp = computed(() => new Map(homeArchiveDomains.value.map(domain => [domain.appId, domain])));
@@ -542,8 +565,7 @@ function refreshHomeArchiveDomains() {
 }
 
 function getHomeAppCount(app: PhoneAppDefinition) {
-  const subtitleAppIds = new Set(['summary', 'diary', 'extras', 'forum', 'theater', 'letters']);
-  if (!subtitleAppIds.has(app.id)) return 0;
+  if (!HOME_SUBTITLE_APP_IDS.has(app.id)) return 0;
   const domain = homeArchiveDomainByApp.value.get(app.id);
   if (!domain) return 0;
   return app.id === 'extras' || app.id === 'forum' ? domain.collections : domain.items;
@@ -1007,6 +1029,7 @@ watch(
   { immediate: true },
 );
 watch(viewingScopeKey, refreshHomeArchiveDomains);
+let initialHomeRouteSynced = false;
 watch(
   () => currentRoute.value,
   async route => {
@@ -1018,10 +1041,14 @@ watch(
     activeHomeGroupId.value = homeGroups.value.some(group => group.id === route.homeSource?.folderId)
       ? route.homeSource?.folderId || ''
       : activeHomeGroupId.value || homeGroups.value[0]?.id || '';
+    if (!initialHomeRouteSynced) {
+      initialHomeRouteSynced = true;
+      return;
+    }
     await nextTick();
     refreshHomeArchiveDomains();
   },
-  { deep: true, immediate: true },
+  { immediate: true },
 );
 watch(isOpen, async nextIsOpen => {
   if (!nextIsOpen) {
@@ -1033,7 +1060,16 @@ watch(isOpen, async nextIsOpen => {
   refreshHomeArchiveDomains();
 });
 
-onBeforeUnmount(resetHomeInteractionState);
+onActivated(refreshHomeArchiveDomains);
+onDeactivated(() => {
+  clearContentSearchTimer();
+  resetHomeInteractionState();
+  closeFolderCreator();
+});
+onBeforeUnmount(() => {
+  clearContentSearchTimer();
+  resetHomeInteractionState();
+});
 </script>
 
 <style scoped>

@@ -5,6 +5,10 @@ import type { CharacterRef } from '@/type/diary';
 import { type LetterBook, type LetterEntry, type LetterEntryVersion, LettersScopeDataSchema } from '@/type/letter';
 import { createContentVersion, resolveContentVersion } from '@/util/contentVersions';
 import {
+  isContentVersionFavorited,
+  toggleContentVersionFavorite,
+} from '@/util/contentVersionFavorites';
+import {
   activateContentVersion,
   appendContentVersion,
   clearContentVersionReasonings,
@@ -201,6 +205,7 @@ export const useLettersStore = defineStore('letters', () => {
     if (version) {
       entry.title = version.title;
       entry.content = version.content;
+      entry.favorite = isContentVersionFavorited(entry, version.id);
       entry.format = version.format;
       entry.formatName = version.formatName;
       entry.formatPrompt = version.formatPrompt;
@@ -327,12 +332,12 @@ export const useLettersStore = defineStore('letters', () => {
     book.updatedAt = nowIso();
   }
 
-  function toggleFavorite(bookId: string, entryId: string) {
+  function toggleFavorite(bookId: string, entryId: string, versionId = '') {
     const book = getBook(bookId);
     const entry = getEntry(bookId, entryId);
     if (!book || !entry) return;
     const timestamp = nowIso();
-    entry.favorite = !entry.favorite;
+    toggleContentVersionFavorite(entry, versionId, timestamp);
     book.updatedAt = timestamp;
   }
 

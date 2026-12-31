@@ -56,7 +56,7 @@
       @delete="removeEntry(activeBook.id, activeEntry.id)"
       @delete-versions="removeDiaryVersions(activeBook.id, activeEntry.id, $event)"
       @edit="openEditEntry(activeBook.id, activeEntry.id)"
-      @favorite="diary.toggleFavorite(activeBook.id, activeEntry.id)"
+      @favorite="diary.toggleFavorite(activeBook.id, activeEntry.id, viewedEntryVersionId)"
       @next="openEntry(activeBook.id, nextEntryId, true)"
       @previous="openEntry(activeBook.id, previousEntryId, true)"
       @read-reaction="openReadReaction(activeBook.id, activeEntry.id)"
@@ -310,6 +310,7 @@ import type { FailedGenerationDraft, HiddenGenerationRecord } from '@/type/gener
 import type { GenerationTask } from '@/type/generationTask';
 import type { CharacterRef, DiaryEntryVersion } from '@/type/diary';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { isContentVersionFavorited } from '@/util/contentVersionFavorites';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
 import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { reportFailure } from '@/util/feedback';
@@ -514,6 +515,7 @@ const viewedEntry = computed(() => {
     ? {
         ...entry,
         content: version.content,
+        favorite: isContentVersionFavorited(entry, version.id),
         generationRecord: version.generationRecord ?? entry.generationRecord,
         title: version.title,
       }

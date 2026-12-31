@@ -17,10 +17,15 @@ export function usePhoneRouteScroll(options: {
   const nonScrollableTags = new Set([
     'A',
     'B',
+    'BLOCKQUOTE',
     'BR',
     'BUTTON',
     'CODE',
+    'DD',
+    'DT',
     'EM',
+    'FIGCAPTION',
+    'FIGURE',
     'H1',
     'H2',
     'H3',
@@ -31,13 +36,19 @@ export function usePhoneRouteScroll(options: {
     'IMG',
     'INPUT',
     'LABEL',
+    'LEGEND',
+    'LI',
     'OPTION',
     'P',
     'PATH',
     'SMALL',
     'SPAN',
     'STRONG',
+    'SUMMARY',
     'SVG',
+    'TD',
+    'TH',
+    'TR',
   ]);
 
   function getRouteScrollRegions(screen: HTMLElement) {
@@ -53,16 +64,26 @@ export function usePhoneRouteScroll(options: {
     return regions;
   }
 
+  function hasScrolledChildRegion(screen: HTMLElement) {
+    const elements = screen.querySelectorAll<HTMLElement>('*');
+    for (let index = 0; index < elements.length; index += 1) {
+      const element = elements[index]!;
+      if (element === screen || nonScrollableTags.has(element.tagName)) continue;
+      if (element.scrollTop > 0) return true;
+    }
+    return false;
+  }
+
   function captureRouteScroll(screen: HTMLElement): RouteScrollSnapshot {
     return {
-      regions: getRouteScrollRegions(screen).map(element => element.scrollTop),
+      regions: hasScrolledChildRegion(screen) ? getRouteScrollRegions(screen).map(element => element.scrollTop) : [],
       screenTop: screen.scrollTop,
     };
   }
 
   function restoreRouteScroll(screen: HTMLElement, snapshot?: RouteScrollSnapshot) {
     screen.scrollTop = snapshot?.screenTop ?? 0;
-    if (!snapshot) return;
+    if (!snapshot || !snapshot.regions.some(top => top > 0)) return;
     getRouteScrollRegions(screen).forEach((element, index) => {
       element.scrollTop = snapshot.regions[index] ?? 0;
     });

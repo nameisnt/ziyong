@@ -20,6 +20,8 @@ export const ContentVersionBaseSchema = z.object({
   cleanup: ContentCleanupSnapshotSchema.optional(),
   content: z.string(),
   createdAt: z.string(),
+  favorite: z.boolean().optional(),
+  favoritedAt: z.string().optional(),
   id: z.string(),
   origin: ContentVersionOriginSchema.default('rewrite'),
   title: z.string(),

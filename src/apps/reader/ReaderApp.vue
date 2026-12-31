@@ -695,7 +695,7 @@ watch(
       await loadReaderOwners();
       const characterId = Number(current.params?.characterId);
       const owner = readerOwners.value.find(item => item.characterId === characterId);
-      if (owner) await loadReaderBooks(owner, true);
+      if (owner) await loadReaderBooks(owner, false);
       return;
     }
     if (current.page === 'catalog' || current.page === 'detail' || current.page === 'bagu-scan' || current.page === 'edit') {

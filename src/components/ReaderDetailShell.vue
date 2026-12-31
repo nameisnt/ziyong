@@ -303,9 +303,9 @@ import {
 import {
   buildReaderScrollKey,
   clearReaderScrollPosition,
-  flushReaderScrollMemory,
   getReaderScrollPosition,
   saveReaderScrollPosition,
+  scheduleFlushReaderScrollMemory,
 } from '@/util/readerScrollMemory';
 import { applyRegexDisplayRules, contentRegexUsageKey, getRegexRulesByIds } from '@/util/regexDisplay';
 
@@ -504,10 +504,9 @@ function flushCurrentScrollPosition() {
     scrollSaveTimer = null;
   }
   if (activeScrollEl && scrollMemoryKey.value) {
-    saveReaderScrollPosition(scrollMemoryKey.value, activeScrollEl.scrollTop, { persist: true });
-    return;
+    saveReaderScrollPosition(scrollMemoryKey.value, activeScrollEl.scrollTop, { persist: false });
   }
-  flushReaderScrollMemory();
+  scheduleFlushReaderScrollMemory();
 }
 
 function handleReaderScroll() {

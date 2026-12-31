@@ -356,8 +356,11 @@ export const usePhoneStore = defineStore('phone', () => {
   async function goBack(options: PhoneNavigationOptions = {}) {
     if (!(await canLeaveCurrentPage(options, '返回上一页'))) return;
     if (stack.value.length > 1) {
+      const previousAppId = currentRoute.value.appId;
       stack.value = stack.value.slice(0, -1);
-      activateAppScope(currentRoute.value.appId);
+      if (currentRoute.value.appId !== previousAppId && currentRoute.value.appId !== 'home') {
+        activateAppScope(currentRoute.value.appId);
+      }
       return;
     }
     closePhoneNow();

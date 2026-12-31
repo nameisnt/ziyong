@@ -53,9 +53,8 @@ function buildRelationshipContent(scopeData: RelationshipScopeData) {
 }
 
 function createRelationshipArchiveDomain(raw: unknown): PhoneArchiveDomain {
-  const data = RelationshipScopeDataSchema.safeParse(raw).success
-    ? RelationshipScopeDataSchema.parse(raw)
-    : RelationshipScopeDataSchema.parse({});
+  const parsed = RelationshipScopeDataSchema.safeParse(raw);
+  const data = parsed.success ? parsed.data : RelationshipScopeDataSchema.parse({});
   const characterById = new Map(data.characters.map(character => [character.id, character]));
   const entries = data.links.map(link => {
     const from = characterById.get(link.fromId)?.name || '未知人物';

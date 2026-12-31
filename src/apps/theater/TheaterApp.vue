@@ -65,7 +65,7 @@
       @clear-version-reasonings="clearTheaterVersionReasonings(activeEntry.id, $event)"
       @delete-versions="removeTheaterVersions(activeEntry.id, $event)"
       @edit="openEditEntry(activeEntry.id, viewedEntryVersionId)"
-      @favorite="theater.toggleFavorite(activeEntry.id)"
+      @favorite="theater.toggleFavorite(activeEntry.id, viewedEntryVersionId)"
       @filter-type="filterTheaterRecords"
       @navigate-blocked="handleFrameNavigateBlocked"
       @next="openEntry(nextEntryId, true)"
@@ -274,6 +274,7 @@ import { resolveGenerationReplayReferences } from '@/util/generationReplay';
 import { createHiddenGenerationRecord, resolveHiddenGenerationReplay } from '@/util/hiddenGenerationRecord';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { isContentVersionFavorited } from '@/util/contentVersionFavorites';
 import { formatTheaterDisplayTitle } from '@/util/referenceTitleBadges';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
 import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
@@ -449,6 +450,7 @@ const viewedEntry = computed<TheaterEntry | null>(() => {
     ? {
         ...entry,
         content: version.content,
+        favorite: isContentVersionFavorited(entry, version.id),
         generationRecord: version.generationRecord,
         generationReplay: version.generationReplay,
         renderMode: version.renderMode,

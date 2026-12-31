@@ -6,6 +6,13 @@ import { useLettersStore } from '@/store/letters';
 import { usePhoneStore } from '@/store/phone';
 import { areChatScopeKeysEquivalent } from '@/store/chatScoped';
 import { parseChatScopeKey } from '@/util/chatArchive';
+import {
+  formatFavoriteVersionLabel,
+  getFavoritedContentVersions,
+  hasContentVersion,
+  isContentVersionFavorited,
+  resolveFavoriteVersionUpdatedAt,
+} from '@/util/contentVersionFavorites';
 import { usePromptStore } from '@/store/prompts';
 import { useReaderStore } from '@/store/reader';
 import { useSummaryStore } from '@/store/summary';
@@ -21,6 +28,10 @@ function compactPreview(content: string) {
   return content.replace(/\s+/g, ' ').trim().slice(0, 96);
 }
 
+function joinSubtitleParts(parts: Array<string | undefined>) {
+  return parts.map(part => part?.trim() || '').filter(Boolean).join(' · ');
+}
+
 export function createSummaryFavoriteItems(): PhoneFavoriteItem[] {
   const phone = usePhoneStore();
   const summary = useSummaryStore();
@@ -28,23 +39,34 @@ export function createSummaryFavoriteItems(): PhoneFavoriteItem[] {
 
   summary.books.forEach(book => {
     book.entries.forEach(entry => {
-      if (!entry.favorite) return;
-      items.push({
-        key: `summary:${book.id}:${entry.id}`,
-        appId: 'summary',
-        bookId: book.id,
-        entryId: entry.id,
-        title: entry.title,
-        preview: compactPreview(entry.content),
-        bookTitle: book.title,
-        subtitle: entry.rangeLabel,
-        updatedAt: entry.updatedAt,
-        exists: () => Boolean(summary.getEntry(book.id, entry.id)),
-        open: () =>
-          phone.pushRoute('summary', 'entry', entry.title, { bookId: book.id, entryId: entry.id }, 'favorites'),
-        removeFavorite: () => {
-          if (summary.getEntry(book.id, entry.id)?.favorite) summary.toggleFavorite(book.id, entry.id);
-        },
+      getFavoritedContentVersions(entry).forEach(({ totalVersions, version, versionId, versionIndex }) => {
+        const title = version?.title || entry.title;
+        items.push({
+          key: versionId ? `summary:${book.id}:${entry.id}:${versionId}` : `summary:${book.id}:${entry.id}`,
+          appId: 'summary',
+          bookId: book.id,
+          entryId: entry.id,
+          title,
+          preview: compactPreview(version?.content ?? entry.content),
+          bookTitle: book.title,
+          subtitle: joinSubtitleParts([entry.rangeLabel, formatFavoriteVersionLabel(versionIndex, totalVersions)]),
+          updatedAt: resolveFavoriteVersionUpdatedAt(entry, version),
+          exists: () => hasContentVersion(summary.getEntry(book.id, entry.id), versionId),
+          open: () =>
+            phone.pushRoute(
+              'summary',
+              'entry',
+              title,
+              { bookId: book.id, entryId: entry.id, ...(versionId ? { versionId } : {}) },
+              'favorites',
+            ),
+          removeFavorite: () => {
+            const current = summary.getEntry(book.id, entry.id);
+            if (current && isContentVersionFavorited(current, versionId)) {
+              summary.toggleFavorite(book.id, entry.id, versionId);
+            }
+          },
+        });
       });
     });
   });
@@ -59,23 +81,41 @@ export function createDiaryFavoriteItems(): PhoneFavoriteItem[] {
 
   diary.books.forEach(book => {
     book.entries.forEach(entry => {
-      if (!entry.favorite) return;
       const readerNames = entry.readers?.map(reader => reader.name).join('、');
-      items.push({
-        key: `diary:${book.id}:${entry.id}`,
-        appId: 'diary',
-        bookId: book.id,
-        entryId: entry.id,
-        title: formatDiaryDisplayTitle(entry),
-        preview: compactPreview(entry.content),
-        bookTitle: book.title,
-        subtitle: readerNames || entry.perspective.name,
-        updatedAt: entry.updatedAt,
-        exists: () => Boolean(diary.getEntry(book.id, entry.id)),
-        open: () => phone.pushRoute('diary', 'entry', entry.title, { bookId: book.id, entryId: entry.id }, 'favorites'),
-        removeFavorite: () => {
-          if (diary.getEntry(book.id, entry.id)?.favorite) diary.toggleFavorite(book.id, entry.id);
-        },
+      getFavoritedContentVersions(entry).forEach(({ totalVersions, version, versionId, versionIndex }) => {
+        const rawTitle = version?.title || entry.title;
+        items.push({
+          key: versionId ? `diary:${book.id}:${entry.id}:${versionId}` : `diary:${book.id}:${entry.id}`,
+          appId: 'diary',
+          bookId: book.id,
+          entryId: entry.id,
+          title: formatDiaryDisplayTitle(
+            entry,
+            version ? { generationRecord: version.generationRecord, title: version.title } : undefined,
+          ),
+          preview: compactPreview(version?.content ?? entry.content),
+          bookTitle: book.title,
+          subtitle: joinSubtitleParts([
+            readerNames || entry.perspective.name,
+            formatFavoriteVersionLabel(versionIndex, totalVersions),
+          ]),
+          updatedAt: resolveFavoriteVersionUpdatedAt(entry, version),
+          exists: () => hasContentVersion(diary.getEntry(book.id, entry.id), versionId),
+          open: () =>
+            phone.pushRoute(
+              'diary',
+              'entry',
+              rawTitle,
+              { bookId: book.id, entryId: entry.id, ...(versionId ? { versionId } : {}) },
+              'favorites',
+            ),
+          removeFavorite: () => {
+            const current = diary.getEntry(book.id, entry.id);
+            if (current && isContentVersionFavorited(current, versionId)) {
+              diary.toggleFavorite(book.id, entry.id, versionId);
+            }
+          },
+        });
       });
     });
   });
@@ -95,23 +135,40 @@ export function createExtrasFavoriteItems(): PhoneFavoriteItem[] {
       return prompt?.domain === 'extras' ? prompt.name : undefined;
     });
     book.chapters.forEach(chapter => {
-      if (!chapter.favorite) return;
-      items.push({
-        key: `extras:${book.id}:${chapter.id}`,
-        appId: 'extras',
-        bookId: book.id,
-        entryId: chapter.id,
-        title: formatExtraChapterDisplayTitle(chapter),
-        preview: compactPreview(chapter.content),
-        bookTitle: book.title,
-        subtitle: `${typeName} · 第 ${chapter.chapterNumber} 章`,
-        updatedAt: chapter.updatedAt,
-        exists: () => Boolean(extras.getChapter(book.id, chapter.id)),
-        open: () =>
-          phone.pushRoute('extras', 'chapter', chapter.title, { bookId: book.id, chapterId: chapter.id }, 'favorites'),
-        removeFavorite: () => {
-          if (extras.getChapter(book.id, chapter.id)?.favorite) extras.toggleFavorite(book.id, chapter.id);
-        },
+      getFavoritedContentVersions(chapter).forEach(({ totalVersions, version, versionId, versionIndex }) => {
+        const rawTitle = version?.title || chapter.title;
+        items.push({
+          key: versionId ? `extras:${book.id}:${chapter.id}:${versionId}` : `extras:${book.id}:${chapter.id}`,
+          appId: 'extras',
+          bookId: book.id,
+          entryId: chapter.id,
+          title: formatExtraChapterDisplayTitle(
+            chapter,
+            version ? { generationRecord: version.generationRecord, title: version.title } : undefined,
+          ),
+          preview: compactPreview(version?.content ?? chapter.content),
+          bookTitle: book.title,
+          subtitle: joinSubtitleParts([
+            `${typeName} · 第 ${chapter.chapterNumber} 章`,
+            formatFavoriteVersionLabel(versionIndex, totalVersions),
+          ]),
+          updatedAt: resolveFavoriteVersionUpdatedAt(chapter, version),
+          exists: () => hasContentVersion(extras.getChapter(book.id, chapter.id), versionId),
+          open: () =>
+            phone.pushRoute(
+              'extras',
+              'chapter',
+              rawTitle,
+              { bookId: book.id, chapterId: chapter.id, ...(versionId ? { versionId } : {}) },
+              'favorites',
+            ),
+          removeFavorite: () => {
+            const current = extras.getChapter(book.id, chapter.id);
+            if (current && isContentVersionFavorited(current, versionId)) {
+              extras.toggleFavorite(book.id, chapter.id, versionId);
+            }
+          },
+        });
       });
     });
   });
@@ -126,23 +183,48 @@ export function createForumFavoriteItems(): PhoneFavoriteItem[] {
 
   forum.boards.forEach(board => {
     board.threads.forEach(thread => {
-      if (!thread.favorite) return;
-      items.push({
-        key: `forum:${board.id}:${thread.id}`,
-        appId: 'forum',
-        bookId: board.id,
-        entryId: thread.id,
-        title: formatForumDisplayTitle(thread),
-        preview: compactPreview(thread.content),
-        bookTitle: board.name,
-        subtitle: `${thread.author} · ${thread.replies.length} 条回复`,
-        updatedAt: thread.updatedAt,
-        exists: () => Boolean(forum.getThread(board.id, thread.id)),
-        open: () =>
-          phone.pushRoute('forum', 'thread', thread.title, { boardId: board.id, threadId: thread.id }, 'favorites'),
-        removeFavorite: () => {
-          if (forum.getThread(board.id, thread.id)?.favorite) forum.toggleFavorite(board.id, thread.id);
-        },
+      getFavoritedContentVersions(thread).forEach(({ totalVersions, version, versionId, versionIndex }) => {
+        const rawTitle = version?.title || thread.title;
+        const author = version?.author || thread.author;
+        const replyCount = (version?.replies ?? thread.replies).length;
+        items.push({
+          key: versionId ? `forum:${board.id}:${thread.id}:${versionId}` : `forum:${board.id}:${thread.id}`,
+          appId: 'forum',
+          bookId: board.id,
+          entryId: thread.id,
+          title: formatForumDisplayTitle(
+            thread,
+            version
+              ? {
+                  generationRecord: version.generationRecord,
+                  generationReplay: version.generationReplay,
+                  title: version.title,
+                }
+              : undefined,
+          ),
+          preview: compactPreview(version?.content ?? thread.content),
+          bookTitle: board.name,
+          subtitle: joinSubtitleParts([
+            `${author} · ${replyCount} 条回复`,
+            formatFavoriteVersionLabel(versionIndex, totalVersions),
+          ]),
+          updatedAt: resolveFavoriteVersionUpdatedAt(thread, version),
+          exists: () => hasContentVersion(forum.getThread(board.id, thread.id), versionId),
+          open: () =>
+            phone.pushRoute(
+              'forum',
+              'thread',
+              rawTitle,
+              { boardId: board.id, threadId: thread.id, ...(versionId ? { versionId } : {}) },
+              'favorites',
+            ),
+          removeFavorite: () => {
+            const current = forum.getThread(board.id, thread.id);
+            if (current && isContentVersionFavorited(current, versionId)) {
+              forum.toggleFavorite(board.id, thread.id, versionId);
+            }
+          },
+        });
       });
     });
   });
@@ -154,24 +236,50 @@ export function createTheaterFavoriteItems(): PhoneFavoriteItem[] {
   const phone = usePhoneStore();
   const prompts = usePromptStore();
   const theater = useTheaterStore();
+  const items: PhoneFavoriteItem[] = [];
 
-  return theater.entries
-    .filter(entry => entry.favorite)
-    .map(entry => ({
-      key: `theater:${entry.id}`,
-      appId: 'theater',
-      entryId: entry.id,
-      title: formatTheaterDisplayTitle(entry),
-      preview: compactPreview(entry.content),
-      bookTitle: '小剧场',
-      subtitle: resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name),
-      updatedAt: entry.updatedAt,
-      exists: () => Boolean(theater.getEntry(entry.id)),
-      open: () => phone.pushRoute('theater', 'entry', entry.title, { entryId: entry.id }, 'favorites'),
-      removeFavorite: () => {
-        if (theater.getEntry(entry.id)?.favorite) theater.toggleFavorite(entry.id);
-      },
-    }));
+  theater.entries.forEach(entry => {
+    const typeName = resolveTheaterTypeName(entry, id => prompts.getTypePrompt(id)?.name);
+    getFavoritedContentVersions(entry).forEach(({ totalVersions, version, versionId, versionIndex }) => {
+      const rawTitle = version?.title || entry.title;
+      items.push({
+        key: versionId ? `theater:${entry.id}:${versionId}` : `theater:${entry.id}`,
+        appId: 'theater',
+        entryId: entry.id,
+        title: formatTheaterDisplayTitle(
+          entry,
+          version
+            ? {
+                generationRecord: version.generationRecord,
+                generationReplay: version.generationReplay,
+                title: version.title,
+              }
+            : undefined,
+        ),
+        preview: compactPreview(version?.content ?? entry.content),
+        bookTitle: '小剧场',
+        subtitle: joinSubtitleParts([typeName, formatFavoriteVersionLabel(versionIndex, totalVersions)]),
+        updatedAt: resolveFavoriteVersionUpdatedAt(entry, version),
+        exists: () => hasContentVersion(theater.getEntry(entry.id), versionId),
+        open: () =>
+          phone.pushRoute(
+            'theater',
+            'entry',
+            rawTitle,
+            { entryId: entry.id, ...(versionId ? { versionId } : {}) },
+            'favorites',
+          ),
+        removeFavorite: () => {
+          const current = theater.getEntry(entry.id);
+          if (current && isContentVersionFavorited(current, versionId)) {
+            theater.toggleFavorite(entry.id, versionId);
+          }
+        },
+      });
+    });
+  });
+
+  return items;
 }
 
 export function createLettersFavoriteItems(): PhoneFavoriteItem[] {
@@ -181,23 +289,37 @@ export function createLettersFavoriteItems(): PhoneFavoriteItem[] {
 
   letters.books.forEach(book => {
     book.entries.forEach(entry => {
-      if (!entry.favorite) return;
-      items.push({
-        key: `letters:${book.id}:${entry.id}`,
-        appId: 'letters',
-        bookId: book.id,
-        entryId: entry.id,
-        title: entry.title,
-        preview: compactPreview(entry.content),
-        bookTitle: book.title,
-        subtitle: `${entry.sender.name} -> ${entry.receiver.name}`,
-        updatedAt: entry.updatedAt,
-        exists: () => Boolean(letters.getEntry(book.id, entry.id)),
-        open: () =>
-          phone.pushRoute('letters', 'entry', entry.title, { bookId: book.id, entryId: entry.id }, 'favorites'),
-        removeFavorite: () => {
-          if (letters.getEntry(book.id, entry.id)?.favorite) letters.toggleFavorite(book.id, entry.id);
-        },
+      getFavoritedContentVersions(entry).forEach(({ totalVersions, version, versionId, versionIndex }) => {
+        const title = version?.title || entry.title;
+        items.push({
+          key: versionId ? `letters:${book.id}:${entry.id}:${versionId}` : `letters:${book.id}:${entry.id}`,
+          appId: 'letters',
+          bookId: book.id,
+          entryId: entry.id,
+          title,
+          preview: compactPreview(version?.content ?? entry.content),
+          bookTitle: book.title,
+          subtitle: joinSubtitleParts([
+            `${entry.sender.name} -> ${entry.receiver.name}`,
+            formatFavoriteVersionLabel(versionIndex, totalVersions),
+          ]),
+          updatedAt: resolveFavoriteVersionUpdatedAt(entry, version),
+          exists: () => hasContentVersion(letters.getEntry(book.id, entry.id), versionId),
+          open: () =>
+            phone.pushRoute(
+              'letters',
+              'entry',
+              title,
+              { bookId: book.id, entryId: entry.id, ...(versionId ? { versionId } : {}) },
+              'favorites',
+            ),
+          removeFavorite: () => {
+            const current = letters.getEntry(book.id, entry.id);
+            if (current && isContentVersionFavorited(current, versionId)) {
+              letters.toggleFavorite(book.id, entry.id, versionId);
+            }
+          },
+        });
       });
     });
   });

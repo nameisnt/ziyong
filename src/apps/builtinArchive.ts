@@ -5,12 +5,28 @@ import { forumField } from '@/store/forum';
 import { lettersField } from '@/store/letters';
 import { summaryField } from '@/store/summary';
 import { theaterField } from '@/store/theater';
-import { DiaryScopeDataSchema } from '@/type/diary';
-import { ExtraScopeDataSchema } from '@/type/extra';
-import { ForumScopeDataSchema } from '@/type/forum';
-import { LettersScopeDataSchema } from '@/type/letter';
-import { SummaryScopeDataSchema } from '@/type/summary';
-import { TheaterScopeDataSchema } from '@/type/theater';
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function asRecordList(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return [];
+  const result: Record<string, unknown>[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    const record = asRecord(value[index]);
+    if (record) result.push(record);
+  }
+  return result;
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asNumber(value: unknown, fallback = 1): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
 
 function makeDomain(
   appId: string,
@@ -31,15 +47,16 @@ export function createSummaryArchiveProvider(): PhoneArchiveProvider {
     itemLabel: '总结',
     label: '总结',
     collect(raw) {
-      const data = SummaryScopeDataSchema.parse(SummaryScopeDataSchema.safeParse(raw).success ? raw : {});
-      const entries = data.books.flatMap(book =>
-        book.entries.map(entry => ({
-          id: entry.id,
-          subtitle: `${book.title} · ${entry.rangeLabel}`,
-          title: entry.title,
-        })),
-      );
-      return makeDomain('summary', '总结', '总结集', '总结', data.books.length, entries);
+      const books = asRecordList(asRecord(raw)?.books);
+      const entries = books.flatMap(book => {
+        const bookTitle = asString(book.title);
+        return asRecordList(book.entries).map(entry => ({
+          id: asString(entry.id),
+          subtitle: `${bookTitle} · ${asString(entry.rangeLabel)}`,
+          title: asString(entry.title),
+        }));
+      });
+      return makeDomain('summary', '总结', '总结集', '总结', books.length, entries);
     },
   };
 }
@@ -52,15 +69,19 @@ export function createDiaryArchiveProvider(): PhoneArchiveProvider {
     itemLabel: '篇',
     label: '日记',
     collect(raw) {
-      const data = DiaryScopeDataSchema.parse(DiaryScopeDataSchema.safeParse(raw).success ? raw : {});
-      const entries = data.books.flatMap(book =>
-        book.entries.map(entry => ({
-          id: entry.id,
-          subtitle: `${book.title}${entry.occurredAt ? ` · ${entry.occurredAt}` : ''}`,
-          title: entry.title,
-        })),
-      );
-      return makeDomain('diary', '日记', '日记本', '篇', data.books.length, entries);
+      const books = asRecordList(asRecord(raw)?.books);
+      const entries = books.flatMap(book => {
+        const bookTitle = asString(book.title);
+        return asRecordList(book.entries).map(entry => {
+          const occurredAt = asString(entry.occurredAt);
+          return {
+            id: asString(entry.id),
+            subtitle: `${bookTitle}${occurredAt ? ` · ${occurredAt}` : ''}`,
+            title: asString(entry.title),
+          };
+        });
+      });
+      return makeDomain('diary', '日记', '日记本', '篇', books.length, entries);
     },
   };
 }
@@ -73,20 +94,23 @@ export function createExtrasArchiveProvider(): PhoneArchiveProvider {
     itemLabel: '章/总结',
     label: '番外',
     collect(raw) {
-      const data = ExtraScopeDataSchema.parse(ExtraScopeDataSchema.safeParse(raw).success ? raw : {});
-      const entries = data.books.flatMap(book => [
-        ...book.chapters.map(chapter => ({
-          id: chapter.id,
-          subtitle: book.title,
-          title: `第 ${chapter.chapterNumber} 章 · ${chapter.title}`,
-        })),
-        ...book.summaries.map(summary => ({
-          id: summary.id,
-          subtitle: `${book.title} · ${summary.coveredChapterIds.length} 章`,
-          title: '章节总结',
-        })),
-      ]);
-      return makeDomain('extras', '番外', '书本', '章/总结', data.books.length, entries);
+      const books = asRecordList(asRecord(raw)?.books);
+      const entries = books.flatMap(book => {
+        const bookTitle = asString(book.title);
+        return [
+          ...asRecordList(book.chapters).map(chapter => ({
+            id: asString(chapter.id),
+            subtitle: bookTitle,
+            title: `第 ${asNumber(chapter.chapterNumber, 1)} 章 · ${asString(chapter.title)}`,
+          })),
+          ...asRecordList(book.summaries).map(summary => ({
+            id: asString(summary.id),
+            subtitle: `${bookTitle} · ${Array.isArray(summary.coveredChapterIds) ? summary.coveredChapterIds.length : 0} 章`,
+            title: '章节总结',
+          })),
+        ];
+      });
+      return makeDomain('extras', '番外', '书本', '章/总结', books.length, entries);
     },
   };
 }
@@ -99,15 +123,16 @@ export function createForumArchiveProvider(): PhoneArchiveProvider {
     itemLabel: '主题帖',
     label: '论坛',
     collect(raw) {
-      const data = ForumScopeDataSchema.parse(ForumScopeDataSchema.safeParse(raw).success ? raw : {});
-      const entries = data.boards.flatMap(board =>
-        board.threads.map(thread => ({
-          id: thread.id,
-          subtitle: `${board.name} · ${thread.author}`,
-          title: thread.title,
-        })),
-      );
-      return makeDomain('forum', '论坛', '板块', '主题帖', data.boards.length, entries);
+      const boards = asRecordList(asRecord(raw)?.boards);
+      const entries = boards.flatMap(board => {
+        const boardName = asString(board.name);
+        return asRecordList(board.threads).map(thread => ({
+          id: asString(thread.id),
+          subtitle: `${boardName} · ${asString(thread.author)}`,
+          title: asString(thread.title),
+        }));
+      });
+      return makeDomain('forum', '论坛', '板块', '主题帖', boards.length, entries);
     },
   };
 }
@@ -120,13 +145,13 @@ export function createTheaterArchiveProvider(): PhoneArchiveProvider {
     itemLabel: '篇',
     label: '小剧场',
     collect(raw) {
-      const data = TheaterScopeDataSchema.parse(TheaterScopeDataSchema.safeParse(raw).success ? raw : {});
-      const entries = data.entries.map(entry => ({
-        id: entry.id,
-        subtitle: entry.typeName,
-        title: entry.title,
+      const rawEntries = asRecordList(asRecord(raw)?.entries);
+      const entries = rawEntries.map(entry => ({
+        id: asString(entry.id),
+        subtitle: asString(entry.typeName),
+        title: asString(entry.title),
       }));
-      return makeDomain('theater', '小剧场', '合集', '篇', data.entries.length ? 1 : 0, entries);
+      return makeDomain('theater', '小剧场', '合集', '篇', rawEntries.length ? 1 : 0, entries);
     },
   };
 }
@@ -139,15 +164,20 @@ export function createLettersArchiveProvider(): PhoneArchiveProvider {
     itemLabel: '封',
     label: '书信',
     collect(raw) {
-      const data = LettersScopeDataSchema.parse(LettersScopeDataSchema.safeParse(raw).success ? raw : {});
-      const entries = data.books.flatMap(book =>
-        book.entries.map(entry => ({
-          id: entry.id,
-          subtitle: `${book.title} · ${entry.sender.name} → ${entry.receiver.name}`,
-          title: entry.title,
-        })),
-      );
-      return makeDomain('letters', '书信', '信箱', '封', data.books.length, entries);
+      const books = asRecordList(asRecord(raw)?.books);
+      const entries = books.flatMap(book => {
+        const bookTitle = asString(book.title);
+        return asRecordList(book.entries).map(entry => {
+          const senderName = asString(asRecord(entry.sender)?.name);
+          const receiverName = asString(asRecord(entry.receiver)?.name);
+          return {
+            id: asString(entry.id),
+            subtitle: `${bookTitle} · ${senderName} → ${receiverName}`,
+            title: asString(entry.title),
+          };
+        });
+      });
+      return makeDomain('letters', '书信', '信箱', '封', books.length, entries);
     },
   };
 }

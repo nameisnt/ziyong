@@ -50,7 +50,7 @@
       @delete="removeEntry(activeBook.id, activeEntry.id)"
       @delete-versions="removeLetterVersions(activeBook.id, activeEntry.id, $event)"
       @edit="openEditEntry(activeBook.id, activeEntry.id, viewedLetterVersionId)"
-      @favorite="letters.toggleFavorite(activeBook.id, activeEntry.id)"
+      @favorite="letters.toggleFavorite(activeBook.id, activeEntry.id, viewedLetterVersionId)"
       @next="openEntry(activeBook.id, nextEntryId, true)"
       @previous="openEntry(activeBook.id, previousEntryId, true)"
       @reply="openReply(activeBook.id, activeEntry.id)"
@@ -198,6 +198,7 @@ import { completeFailedDraftReparse, readFailedDraftTarget } from '@/util/failed
 import { usePreviewDraftPersistence } from '@/util/previewDrafts';
 import { formatGenerationReferences, type GenerationReferenceItem } from '@/util/references';
 import { resolveContentVersion } from '@/util/contentVersions';
+import { isContentVersionFavorited } from '@/util/contentVersionFavorites';
 import { deleteContentVersionWithConfirmation } from '@/util/deleteContentVersion';
 import { appendReferenceDeletionWarning } from '@/util/referenceUsageCheck';
 import { useInvalidRouteFallback } from '@/util/routeFallback';
@@ -356,6 +357,7 @@ const viewedLetterEntry = computed<LetterEntry | null>(() => {
     ? {
         ...entry,
         content: version.content,
+        favorite: isContentVersionFavorited(entry, version.id),
         format: version.format,
         generationRecord: version.generationRecord,
         generationReplay: version.generationReplay,
