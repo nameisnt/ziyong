@@ -4,6 +4,12 @@ export const RUNNING_VERSION = manifest.version;
 export const RELEASE_SEEN_FIELD = 'sillytavern_phone_last_seen_release';
 export const RELEASE_HISTORY = [
   {
+    version: '1.2.48',
+    notes: [
+      '大幅瘦身单条内容导出与日常存盘体积（保持 JSON 肉眼可读并 100% 兼容旧版导出与重写）：单条导出与独立聊天存盘统一去除外层镜像重复（正文、回复、generationRecord、番外 generationRecords）、去除同版本重复的 generationReplay、清理被引用文章全文夹带；当来源 ranges 完整覆盖楼层号时不再逐楼展开几百行 messageIds 与番外冗余 sourceMessageIds（导入与读取时自动由 ranges 还原）；论坛新生成回复不再逐楼挂载无用的 reply.source，旧回复在编码与导出时自动剥离。',
+    ],
+  },
+  {
     version: '1.2.47',
     notes: [
       '日记、番外、论坛、小剧场、书信与总结全面升级为「版本级收藏」：收藏与取消收藏仅作用于当前查看的版本，支持同一条目同时收藏多个版本并在收藏夹中分别列出「版本 X/Y」与对应版本标题、点击直达该版本；完整兼容旧版条目级收藏（自动保留在原当前版本上），在切换版本、拆分版本、版本管理与「只保留当前版本」时同步维护收藏状态。',

@@ -13,35 +13,42 @@ export const ExtraChapterGenerationReferenceSchema = z.object({
 });
 export type ExtraChapterGenerationReference = z.infer<typeof ExtraChapterGenerationReferenceSchema>;
 
-export const ExtraChapterGenerationRecordSchema = z.object({
-  id: z.string(),
-  chapterMode: z.enum(['续写上一章', '新开一本书', '重写当前章节']),
-  generationIntent: z.enum(['续写上一章', '新开一本书']).optional(),
-  createdAt: z.string(),
-  fromStartEnd: z.number().int().nonnegative().default(20),
-  rangeText: z.string().default(''),
-  recentCount: z.number().int().positive().default(20),
-  references: z.array(ExtraChapterGenerationReferenceSchema).default([]),
-  singleMessageId: z.number().int().nonnegative().default(0),
-  sourceLabel: z.string().default(''),
-  sourceMessageIds: z.array(z.number().int().nonnegative()).default([]),
-  sourceMode: GenerationSourceModeSchema.default('latest'),
-  tavernPresetName: z.string().default(''),
-  typeId: z.string().default(''),
-  typeName: z.string().default(''),
-  typePrompt: z.string().default(''),
-  userRequirement: z.string().default(''),
-  parseSummary: z.boolean().optional(),
-  removeSummaryBlock: z.boolean().optional(),
-  summaryFormatHint: z.string().optional(),
-  summaryRuleFlags: z.string().optional(),
-  summaryRuleId: z.string().optional(),
-  summaryRuleName: z.string().optional(),
-  summaryRulePattern: z.string().optional(),
-  summaryRuleReplacement: z.string().optional(),
-  replay: GenerationReplaySnapshotSchema.optional(),
-  reasoning: z.string().optional(),
-});
+export const ExtraChapterGenerationRecordSchema = z
+  .object({
+    id: z.string(),
+    chapterMode: z.enum(['续写上一章', '新开一本书', '重写当前章节']),
+    generationIntent: z.enum(['续写上一章', '新开一本书']).optional(),
+    createdAt: z.string(),
+    fromStartEnd: z.number().int().nonnegative().default(20),
+    rangeText: z.string().default(''),
+    recentCount: z.number().int().positive().default(20),
+    references: z.array(ExtraChapterGenerationReferenceSchema).default([]),
+    singleMessageId: z.number().int().nonnegative().default(0),
+    sourceLabel: z.string().default(''),
+    sourceMessageIds: z.array(z.number().int().nonnegative()).default([]),
+    sourceMode: GenerationSourceModeSchema.default('latest'),
+    tavernPresetName: z.string().default(''),
+    typeId: z.string().default(''),
+    typeName: z.string().default(''),
+    typePrompt: z.string().default(''),
+    userRequirement: z.string().default(''),
+    parseSummary: z.boolean().optional(),
+    removeSummaryBlock: z.boolean().optional(),
+    summaryFormatHint: z.string().optional(),
+    summaryRuleFlags: z.string().optional(),
+    summaryRuleId: z.string().optional(),
+    summaryRuleName: z.string().optional(),
+    summaryRulePattern: z.string().optional(),
+    summaryRuleReplacement: z.string().optional(),
+    replay: GenerationReplaySnapshotSchema.optional(),
+    reasoning: z.string().optional(),
+  })
+  .transform(record => ({
+    ...record,
+    sourceMessageIds: record.sourceMessageIds.length
+      ? record.sourceMessageIds
+      : [...(record.replay?.source.messageIds ?? [])],
+  }));
 export type ExtraChapterGenerationRecord = z.infer<typeof ExtraChapterGenerationRecordSchema>;
 
 export const ExtraChapterVersionSchema = ContentVersionBaseSchema.extend({

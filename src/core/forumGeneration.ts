@@ -48,7 +48,7 @@ export type ForumReplyGenerateConfig = z.infer<typeof ForumReplyGenerateConfigSc
 export function materializeForumReplies(
   _existingReplies: ForumReply[],
   parsedReplies: ForumXmlReply[],
-  source?: SourceSelection,
+  _source?: SourceSelection,
 ) {
   const warnings: string[] = [];
   const createdInputs: ForumReplyDraftInput[] = [];
@@ -58,7 +58,6 @@ export function materializeForumReplies(
       author: reply.author.trim() || '匿名',
       content: reply.content.trim(),
       isOriginalPoster: reply.isOriginalPoster,
-      source,
     });
   });
 
@@ -68,7 +67,7 @@ export function materializeForumReplies(
   };
 }
 
-export function createForumReplySnapshots(parsedReplies: ForumXmlReply[], source?: SourceSelection) {
+export function createForumReplySnapshots(parsedReplies: ForumXmlReply[], _source?: SourceSelection) {
   const timestamp = new Date().toISOString();
   return parsedReplies.map((reply, index): ForumReply => ({
     author: reply.author.trim() || '匿名',
@@ -76,7 +75,6 @@ export function createForumReplySnapshots(parsedReplies: ForumXmlReply[], source
     createdAt: timestamp,
     id: `forum_reply_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 8)}`,
     isOriginalPoster: reply.isOriginalPoster,
-    source,
     updatedAt: timestamp,
   }));
 }

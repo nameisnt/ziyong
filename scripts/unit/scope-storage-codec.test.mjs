@@ -8,9 +8,12 @@ import {
   countReasoningInScope,
   decodeScopePayload,
   encodeScopePayload,
+  hydrateItemTransferData,
   keepOnlyActiveVersionsInScope,
+  slimItemTransferData,
   stripReasoningInScope,
 } from '../../src/util/scopeStorageCodec.ts';
+import { readFile } from 'node:fs/promises';
 
 function sampleScope() {
   const sharedPrompt = '这是一段很长的共享类型提示词，用于验证相同提示词和追加要求只会进池保存一次。'.repeat(2);
@@ -165,4 +168,179 @@ test('reference usage scan, reasoning pruning, and keep-only-active-version work
   assert.equal(vRes.removedCount, 1);
   assert.equal(scope.entries[0].versions.length, 1);
   assert.equal(scope.entries[0].versions[0].id, 'v2');
+});
+
+test('slimItemTransferData strips mirrors, duplicate generationReplay, reply.source, expanded messageIds, and reference bodies while staying human-readable', () => {
+  const messageIds = Array.from({ length: 120 }, (_, i) => i);
+  const source = {
+    chatIdAtGeneration: 'chat-1',
+    label: '从 0 到 119 楼',
+    messageIds,
+    mode: 'fromStart',
+    ranges: [{ end: 119, start: 0 }],
+    scopeId: 'char:1:chat:chat-1',
+    sortKey: 119,
+  };
+  const replay = {
+    config: { typePrompt: '长提示词'.repeat(20) },
+    connectionSelection: 'inherit',
+    references: [{ content: '被引用整篇正文'.repeat(50), id: 'diary:b1:e1', sourcePath: ['日记'], title: '旧日记' }],
+    request: {
+      appPrompt: '论坛系统提示词'.repeat(20),
+      outputFormat: '<forum/>',
+      references: '拼接后的完整引用正文'.repeat(50),
+    },
+    source,
+    tavernPresetName: '',
+  };
+  const rec = { actionId: 'generate-thread', createdAt: '2027-01-01T00:00:00.000Z', id: 'gr-forum-1', replay };
+  const replies = Array.from({ length: 10 }, (_, idx) => ({
+    author: `路人${idx + 1}`,
+    content: `第 ${idx + 1} 楼回复`,
+    createdAt: '2027-01-01T00:00:00.000Z',
+    id: `r-${idx + 1}`,
+    isOriginalPoster: idx === 0,
+    source: structuredClone(source),
+    updatedAt: '2027-01-01T00:00:00.000Z',
+  }));
+  const payload = {
+    item: {
+      activeVersionId: 'v1',
+      author: '楼主',
+      boardId: 'b1',
+      content: '主楼正文内容',
+      createdAt: '2027-01-01T00:00:00.000Z',
+      favorite: false,
+      generationRecord: structuredClone(rec),
+      generationReplay: structuredClone(replay),
+      id: 't1',
+      replies: structuredClone(replies),
+      title: '测试帖子',
+      updatedAt: '2027-01-01T00:00:00.000Z',
+      versions: [
+        {
+          author: '楼主',
+          content: '主楼正文内容',
+          createdAt: '2027-01-01T00:00:00.000Z',
+          generationRecord: structuredClone(rec),
+          generationReplay: structuredClone(replay),
+          id: 'v1',
+          origin: 'original',
+          replies: structuredClone(replies),
+          title: '测试帖子',
+        },
+      ],
+    },
+    parent: { id: 'b1', label: '灌水区' },
+  };
+
+  const slimmed = slimItemTransferData(payload);
+  const json = JSON.stringify(slimmed);
+
+  assert.doesNotMatch(json, /\$poolRef/u);
+  assert.doesNotMatch(json, /"messageIds"/u);
+  assert.doesNotMatch(json, /被引用整篇正文/u);
+  assert.doesNotMatch(json, /拼接后的完整引用正文/u);
+  assert.equal(slimmed.item.$mirrorActive, true);
+  assert.equal(slimmed.item.content, '');
+  assert.deepEqual(slimmed.item.replies, []);
+  assert.equal(slimmed.item.generationRecord, undefined);
+  assert.equal(slimmed.item.generationReplay, undefined);
+  assert.equal(slimmed.item.versions[0].generationReplay, undefined);
+  assert.equal(slimmed.item.versions[0].replies.every(r => !('source' in r)), true);
+  assert.equal(slimmed.item.versions[0].generationRecord.replay.request.appPrompt, '论坛系统提示词'.repeat(20));
+
+  const hydrated = hydrateItemTransferData(JSON.parse(json));
+  assert.equal(hydrated.item.$mirrorActive, undefined);
+  assert.equal(hydrated.item.content, '主楼正文内容');
+  assert.equal(hydrated.item.replies.length, 10);
+  assert.equal(hydrated.item.generationRecord.id, 'gr-forum-1');
+  assert.deepEqual(hydrated.item.generationRecord.replay.source.messageIds, messageIds);
+  assert.deepEqual(hydrated.item.versions[0].generationRecord.replay.source.messageIds, messageIds);
+
+  // 旧版未瘦身导出对象原样兼容
+  const legacyHydrated = hydrateItemTransferData(structuredClone(payload));
+  assert.equal(legacyHydrated.item.content, '主楼正文内容');
+  assert.deepEqual(legacyHydrated.item.generationRecord.replay.source.messageIds, messageIds);
+});
+
+test('extras generationRecords and sourceMessageIds are slimmed and restored, while range-less messageIds are preserved', () => {
+  const ids = [10, 11, 12, 20, 21];
+  const rec = {
+    chapterMode: '续写上一章',
+    createdAt: '2027-01-01T00:00:00.000Z',
+    id: 'extra-rec-1',
+    references: [],
+    replay: {
+      config: {},
+      connectionSelection: 'inherit',
+      references: [],
+      request: { outputFormat: '<chapter/>' },
+      source: {
+        chatIdAtGeneration: 'c1',
+        label: '范围',
+        messageIds: ids,
+        mode: 'range',
+        ranges: [
+          { end: 12, start: 10 },
+          { end: 21, start: 20 },
+        ],
+        scopeId: 'char:1:chat:c1',
+        sortKey: 21,
+      },
+      tavernPresetName: '',
+    },
+    sourceMessageIds: ids,
+  };
+  const chapter = {
+    activeVersionId: 'ev1',
+    chapterNumber: 1,
+    content: '番外正文',
+    createdAt: '2027-01-01T00:00:00.000Z',
+    favorite: false,
+    generationRecords: [structuredClone(rec)],
+    id: 'ch1',
+    title: '第一章',
+    updatedAt: '2027-01-01T00:00:00.000Z',
+    versions: [{ content: '番外正文', createdAt: '2027-01-01T00:00:00.000Z', generationRecord: structuredClone(rec), id: 'ev1', title: '第一章' }],
+  };
+
+  const slimmed = slimItemTransferData({ item: chapter });
+  assert.deepEqual(slimmed.item.generationRecords, []);
+  assert.equal(slimmed.item.versions[0].generationRecord.sourceMessageIds, undefined);
+  assert.equal(slimmed.item.versions[0].generationRecord.replay.source.messageIds, undefined);
+
+  const hydrated = hydrateItemTransferData(structuredClone(slimmed));
+  assert.equal(hydrated.item.generationRecords.length, 1);
+  assert.deepEqual(hydrated.item.generationRecords[0].sourceMessageIds, ids);
+  assert.deepEqual(hydrated.item.versions[0].generationRecord.sourceMessageIds, ids);
+  assert.deepEqual(hydrated.item.versions[0].generationRecord.replay.source.messageIds, ids);
+
+  // 若历史数据的 ranges 为空而 messageIds 有值，不能误删 messageIds
+  const legacyRangeLess = slimItemTransferData({
+    source: {
+      chatIdAtGeneration: 'c1',
+      label: '旧记录',
+      messageIds: [3, 9],
+      mode: 'range',
+      ranges: [],
+      scopeId: 'char:1:chat:c1',
+      sortKey: 9,
+    },
+  });
+  assert.deepEqual(legacyRangeLess.source.messageIds, [3, 9]);
+});
+
+test('itemTransfer and forumGeneration wire slimming and drop zombie reply.source', async () => {
+  const [transferSource, forumGenSource, generationTypeSource, extraTypeSource] = await Promise.all([
+    readFile(new URL('../../src/util/itemTransfer.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/core/forumGeneration.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/type/generation.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../../src/type/extra.ts', import.meta.url), 'utf8'),
+  ]);
+  assert.match(transferSource, /slimItemTransferData\(/u);
+  assert.match(transferSource, /hydrateItemTransferData\(/u);
+  assert.doesNotMatch(forumGenSource, /isOriginalPoster: reply\.isOriginalPoster,\s+source,/u);
+  assert.match(generationTypeSource, /expandGenerationRanges\(source\.ranges\)/u);
+  assert.match(extraTypeSource, /record\.replay\?\.source\.messageIds/u);
 });

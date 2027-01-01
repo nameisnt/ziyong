@@ -11,19 +11,43 @@ export const GenerationRangeSchema = z.object({
 });
 export type GenerationRange = z.infer<typeof GenerationRangeSchema>;
 
+export function expandGenerationRanges(ranges: readonly GenerationRange[]): number[] {
+  const ids: number[] = [];
+  for (const range of ranges) {
+    if (
+      !Number.isInteger(range.start) ||
+      !Number.isInteger(range.end) ||
+      range.start < 0 ||
+      range.end < range.start ||
+      range.end - range.start > 50_000
+    ) {
+      continue;
+    }
+    for (let id = range.start; id <= range.end; id += 1) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
 /** Records whether a persisted raw output is known to be the complete model response. */
 export const RawOutputSemanticsSchema = z.enum(['legacy-unknown', 'original-v1']);
 export type RawOutputSemantics = z.infer<typeof RawOutputSemanticsSchema>;
 
-export const SourceSelectionSchema = z.object({
-  scopeId: z.string(),
-  chatIdAtGeneration: z.string(),
-  mode: z.enum(['none', 'latest', 'fromStart', 'all', 'single', 'recent', 'range']),
-  ranges: z.array(GenerationRangeSchema).default([]),
-  messageIds: z.array(z.number().int().nonnegative()).default([]),
-  label: z.string(),
-  sortKey: z.number().int().nonnegative(),
-});
+export const SourceSelectionSchema = z
+  .object({
+    scopeId: z.string(),
+    chatIdAtGeneration: z.string(),
+    mode: z.enum(['none', 'latest', 'fromStart', 'all', 'single', 'recent', 'range']),
+    ranges: z.array(GenerationRangeSchema).default([]),
+    messageIds: z.array(z.number().int().nonnegative()).default([]),
+    label: z.string(),
+    sortKey: z.number().int().nonnegative(),
+  })
+  .transform(source => ({
+    ...source,
+    messageIds: source.messageIds.length ? source.messageIds : expandGenerationRanges(source.ranges),
+  }));
 export type SourceSelection = z.infer<typeof SourceSelectionSchema>;
 
 export const GenerationRequestPartsSchema = z.object({

@@ -43,8 +43,8 @@ function fastStringKey(text: string): string {
   return `p_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}_${text.length}`;
 }
 
-function internPoolString(text: string, pool: Record<string, string>): string | PoolRefMarker {
-  if (text.length < POOL_MIN_LENGTH) return text;
+function internPoolString(text: string, pool: Record<string, string> | null): string | PoolRefMarker {
+  if (!pool || text.length < POOL_MIN_LENGTH) return text;
   let key = fastStringKey(text);
   let suffix = 0;
   while (Object.hasOwn(pool, key) && pool[key] !== text) {
@@ -55,6 +55,69 @@ function internPoolString(text: string, pool: Record<string, string>): string | 
   return { $poolRef: key };
 }
 
+function expandCompactRanges(ranges: unknown): number[] | null {
+  if (!Array.isArray(ranges) || !ranges.length) return null;
+  const ids: number[] = [];
+  for (let index = 0; index < ranges.length; index += 1) {
+    const range = ranges[index];
+    if (!isRecord(range)) return null;
+    const start = range.start;
+    const end = range.end;
+    if (
+      typeof start !== 'number' ||
+      typeof end !== 'number' ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end < start ||
+      end - start > 50_000
+    ) {
+      return null;
+    }
+    for (let floor = start; floor <= end; floor += 1) {
+      ids.push(floor);
+    }
+  }
+  return ids;
+}
+
+function sameMessageIdsAsRanges(ranges: unknown, messageIds: unknown): boolean {
+  if (!Array.isArray(messageIds) || !messageIds.length) return false;
+  const expanded = expandCompactRanges(ranges);
+  if (!expanded || expanded.length !== messageIds.length) return false;
+  for (let index = 0; index < expanded.length; index += 1) {
+    if (expanded[index] !== messageIds[index]) return false;
+  }
+  return true;
+}
+
+function isSourceSelectionRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    typeof value.mode === 'string' &&
+    typeof value.scopeId === 'string' &&
+    Array.isArray(value.ranges)
+  );
+}
+
+function slimSourceSelection(source: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...source };
+  if (Array.isArray(next.messageIds)) {
+    if (next.messageIds.length === 0 || sameMessageIdsAsRanges(next.ranges, next.messageIds)) {
+      delete next.messageIds;
+    }
+  }
+  return next;
+}
+
+function slimReplyList(replies: unknown[]): unknown[] {
+  return replies.map(reply => {
+    if (!isRecord(reply) || !('source' in reply)) return reply;
+    const { source: _unusedSource, ...rest } = reply;
+    return rest;
+  });
+}
+
 function slimReferenceEntry(entry: unknown): unknown {
   if (!isRecord(entry)) return entry;
   return {
@@ -63,7 +126,10 @@ function slimReferenceEntry(entry: unknown): unknown {
   };
 }
 
-function encodeReplayRequest(request: Record<string, unknown>, pool: Record<string, string>): Record<string, unknown> {
+function encodeReplayRequest(
+  request: Record<string, unknown>,
+  pool: Record<string, string> | null,
+): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(request)) {
     if (key === 'references') {
@@ -87,7 +153,10 @@ function encodeReplayRequest(request: Record<string, unknown>, pool: Record<stri
   return next;
 }
 
-function encodeReplayConfig(config: Record<string, unknown>, pool: Record<string, string>): Record<string, unknown> {
+function encodeReplayConfig(
+  config: Record<string, unknown>,
+  pool: Record<string, string> | null,
+): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config)) {
     if (key === 'references' && Array.isArray(value)) {
@@ -103,7 +172,10 @@ function encodeReplayConfig(config: Record<string, unknown>, pool: Record<string
   return next;
 }
 
-function encodeReplayObject(replay: Record<string, unknown>, pool: Record<string, string>): Record<string, unknown> {
+function encodeReplayObject(
+  replay: Record<string, unknown>,
+  pool: Record<string, string> | null,
+): Record<string, unknown> {
   const next: Record<string, unknown> = { ...replay };
   if (Array.isArray(replay.references)) {
     next.references = replay.references.map(slimReferenceEntry);
@@ -114,16 +186,29 @@ function encodeReplayObject(replay: Record<string, unknown>, pool: Record<string
   if (isRecord(replay.config)) {
     next.config = encodeReplayConfig(replay.config, pool);
   }
+  if (isSourceSelectionRecord(replay.source)) {
+    next.source = slimSourceSelection(replay.source);
+  }
   return next;
 }
 
 function encodeGenerationRecord(
   record: Record<string, unknown>,
-  pool: Record<string, string>,
+  pool: Record<string, string> | null,
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...record };
   if (Array.isArray(record.references)) {
     next.references = record.references.map(slimReferenceEntry);
+  }
+  if (
+    Array.isArray(record.sourceMessageIds) &&
+    isRecord(record.replay) &&
+    isRecord(record.replay.source) &&
+    (record.sourceMessageIds.length === 0 ||
+      sameJson(record.sourceMessageIds, record.replay.source.messageIds) ||
+      sameMessageIdsAsRanges(record.replay.source.ranges, record.sourceMessageIds))
+  ) {
+    delete next.sourceMessageIds;
   }
   if (isRecord(record.replay)) {
     next.replay = encodeReplayObject(record.replay, pool);
@@ -175,7 +260,7 @@ function sameJson(left: unknown, right: unknown): boolean {
   return leftDefined === rightDefined;
 }
 
-function encodeNode(value: unknown, pool: Record<string, string>): unknown {
+function encodeNode(value: unknown, pool: Record<string, string> | null): unknown {
   if (Array.isArray(value)) return value.map(item => encodeNode(item, pool));
   if (!isRecord(value)) return value;
 
@@ -202,7 +287,12 @@ function encodeNode(value: unknown, pool: Record<string, string>): unknown {
         mirroredAny = true;
         continue;
       }
-      if (key === 'replies' && Array.isArray(child) && Array.isArray(activeVersion.replies) && sameJson(child, activeVersion.replies)) {
+      if (
+        key === 'replies' &&
+        Array.isArray(child) &&
+        Array.isArray(activeVersion.replies) &&
+        sameJson(slimReplyList(child), slimReplyList(activeVersion.replies))
+      ) {
         next.replies = [];
         mirroredAny = true;
         continue;
@@ -220,13 +310,23 @@ function encodeNode(value: unknown, pool: Record<string, string>): unknown {
       if (
         key === 'generationReplay' &&
         isRecord(child) &&
-        isRecord(activeVersion.generationReplay) &&
-        sameJson(child, activeVersion.generationReplay)
+        ((isRecord(activeVersion.generationReplay) && sameJson(child, activeVersion.generationReplay)) ||
+          (isRecord(activeVersion.generationRecord) &&
+            isRecord(activeVersion.generationRecord.replay) &&
+            sameJson(child, activeVersion.generationRecord.replay)))
       ) {
         mirroredAny = true;
         continue;
       }
       if (key === 'generationRecords' && Array.isArray(child) && versionRecordIds.size > 0) {
+        const allCoveredByVersions =
+          child.length > 0 &&
+          child.every(entry => isRecord(entry) && typeof entry.id === 'string' && versionRecordIds.has(entry.id));
+        if (allCoveredByVersions) {
+          next.generationRecords = [];
+          mirroredAny = true;
+          continue;
+        }
         next.generationRecords = child.map(entry => {
           if (isRecord(entry) && typeof entry.id === 'string' && versionRecordIds.has(entry.id)) {
             mirroredAny = true;
@@ -238,6 +338,23 @@ function encodeNode(value: unknown, pool: Record<string, string>): unknown {
       }
     }
 
+    if (
+      key === 'generationReplay' &&
+      isRecord(child) &&
+      isRecord(value.generationRecord) &&
+      isRecord(value.generationRecord.replay) &&
+      sameJson(child, value.generationRecord.replay)
+    ) {
+      continue;
+    }
+    if (key === 'replies' && Array.isArray(child)) {
+      next[key] = slimReplyList(child);
+      continue;
+    }
+    if (key === 'source' && isSourceSelectionRecord(child)) {
+      next[key] = slimSourceSelection(child);
+      continue;
+    }
     if (key === 'generationRecord' && isRecord(child)) {
       next[key] = encodeGenerationRecord(child, pool);
       continue;
@@ -284,6 +401,24 @@ function hydrateMirroredNodes(value: unknown): unknown {
     next[key] = hydrateMirroredNodes(child);
   }
 
+  if (isSourceSelectionRecord(next)) {
+    if (!Array.isArray(next.messageIds) || next.messageIds.length === 0) {
+      const expanded = expandCompactRanges(next.ranges);
+      next.messageIds = expanded ?? [];
+    }
+  }
+
+  if (
+    typeof next.chapterMode === 'string' &&
+    (!Array.isArray(next.sourceMessageIds) || next.sourceMessageIds.length === 0) &&
+    isRecord(next.replay) &&
+    isRecord(next.replay.source) &&
+    Array.isArray(next.replay.source.messageIds) &&
+    next.replay.source.messageIds.length > 0
+  ) {
+    next.sourceMessageIds = [...next.replay.source.messageIds];
+  }
+
   if (value.$mirrorActive === true && Array.isArray(next.versions) && next.versions.length > 0) {
     const active = findActiveVersion(next);
     if (active) {
@@ -307,15 +442,19 @@ function hydrateMirroredNodes(value: unknown): unknown {
           byId.set(ver.generationRecord.id, ver.generationRecord);
         }
       }
-      next.generationRecords = next.generationRecords
-        .map(entry => {
-          if (isRecord(entry) && typeof entry.$versionRecordRef === 'string') {
-            const target = byId.get(entry.$versionRecordRef);
-            return target ? structuredClone(target) : null;
-          }
-          return entry;
-        })
-        .filter(Boolean);
+      if (next.generationRecords.length === 0 && byId.size > 0) {
+        next.generationRecords = [...byId.values()].map(record => structuredClone(record));
+      } else {
+        next.generationRecords = next.generationRecords
+          .map(entry => {
+            if (isRecord(entry) && typeof entry.$versionRecordRef === 'string') {
+              const target = byId.get(entry.$versionRecordRef);
+              return target ? structuredClone(target) : null;
+            }
+            return entry;
+          })
+          .filter(Boolean);
+      }
     }
   }
   return next;
@@ -346,6 +485,15 @@ export function decodeScopePayload(raw: unknown): unknown {
   return hydrateMirroredNodes(resolved);
 }
 
+/** 单条导出专用轻量瘦身：去掉顶层镜像、同版重复 replay、冗余 messageIds 与僵尸 reply.source，保留肉眼可读结构（不走字符串池）。 */
+export function slimItemTransferData<T>(data: T): T {
+  return encodeNode(data, null) as T;
+}
+
+/** 单条导入专用还原：与 slimItemTransferData 配对，同时原样兼容旧版未瘦身文件。 */
+export function hydrateItemTransferData<T>(data: T): T {
+  return hydrateMirroredNodes(data) as T;
+}
 export function collectReplayReferenceUsage(scopeData: unknown): Map<string, number> {
   const counts = new Map<string, number>();
   const seenRecords = new Set<string>();

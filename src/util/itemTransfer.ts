@@ -5,6 +5,7 @@ import {
   type PhoneItemTransferProvider,
 } from '@/core/appRegistry';
 import { parsePrettified } from '@/util/zod';
+import { hydrateItemTransferData, slimItemTransferData } from '@/util/scopeStorageCodec';
 import { klona } from 'klona';
 // eslint-disable-next-line import-x/no-nodejs-modules
 import { saveSettingsDebounced } from '@sillytavern/script';
@@ -56,7 +57,7 @@ function validatePayloadForProvider(appId: string, payload: ItemTransferPayload,
   if (typeof migrated === 'undefined') {
     throw new Error(`当前 App 没有提供从对象版本 ${payload.itemSchemaVersion} 升级的方法`);
   }
-  return parsePrettified(provider.schema, klona(migrated));
+  return parsePrettified(provider.schema, hydrateItemTransferData(klona(migrated)));
 }
 
 export function cloneItemWithFreshIds<T>(value: T): T {
@@ -88,7 +89,7 @@ export function buildItemTransfer(appId: string, params: Record<string, string>)
   const { provider } = getProvider(appId);
   const exported = provider.exportItem(params);
   if (!exported) throw new Error('当前页面没有可导出的单条内容');
-  const data = parsePrettified(provider.schema, klona(exported.data));
+  const data = slimItemTransferData(parsePrettified(provider.schema, klona(exported.data)));
   return {
     appId,
     data,
