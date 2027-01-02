@@ -230,10 +230,12 @@
         :next-disabled="!nextRow"
         :previous-disabled="!previousRow"
         :title="activeRowTable ? getExternalProfileRowLabel(activeRowTable, activeRow) : `第 ${activeRow.index} 行`"
+        @bottom="scrollRowDetailToBottom()"
         @catalog="returnToActiveTable"
         @edit="openRowEditor(activeRow)"
         @next="openRow(nextRow!)"
         @previous="openRow(previousRow!)"
+        @top="scrollRowDetailToTop()"
       >
         <template #kicker>
           <span class="pc-kicker"><i class="fa-solid fa-table"></i>{{ activeRowTable?.name }}</span>
@@ -358,6 +360,7 @@ import { useFailedDraftRegeneration } from '@/composables/useFailedDraftRegenera
 import { useHorizontalDragScroll } from '@/composables/useHorizontalDragScroll';
 import { usePhoneStore } from '@/store/phone';
 import { useSettingsStore } from '@/store/settings';
+import { useDetailScroll } from '@/util/detailScroll';
 import { onTavernEvent } from '@/util/runtime';
 import { updateGenerationRecordReasoning } from '@/util/generationReasoning';
 import type { FailedGenerationDraft } from '@/type/generation';
@@ -385,6 +388,11 @@ const catalogQuery = ref('');
 const rowQuery = ref('');
 const profileCardTrackEl = ref<HTMLElement | null>(null);
 const profileCardDrag = useHorizontalDragScroll(profileCardTrackEl);
+const rowDetailContentEl = ref<HTMLElement | null>(null);
+const { scrollToBottom: scrollRowDetailToBottom, scrollToTop: scrollRowDetailToTop } = useDetailScroll(
+  rowDetailContentEl,
+  '.pc-external-profile-row-detail .pc-reader-content',
+);
 const failedDraftRawOutput = ref('');
 const selectedRepairSheetKey = ref('');
 const selectedRepairTitleColumn = ref('');

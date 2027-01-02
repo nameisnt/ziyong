@@ -6,7 +6,7 @@
     @pointerdown="startReaderTap"
     @pointermove="trackReaderTap"
     @pointerup="finishReaderTap"
-    @touchmove.passive="hideFooter"
+    @touchmove.passive="handleReaderTouchMove"
     @wheel.passive="hideFooter"
   >
     <div v-if="contextBarVisible" class="pc-reader-context-bar">
@@ -417,6 +417,7 @@ const regexDisplay = useRegexDisplayStore();
 const phone = usePhoneStore();
 const settingsStore = useSettingsStore();
 const slots = useSlots();
+const currentInstance = getCurrentInstance();
 const resolvedReferences = computed(() => resolveDetailReferenceEntries(props.references));
 const contextBarVisible = computed(() =>
   Boolean(
@@ -619,7 +620,13 @@ const interactiveTargetSelector = [
 ].join(',');
 
 function hasTextSelection() {
-  return Boolean(window.getSelection()?.toString().trim());
+  const selection = window.getSelection();
+  if (!selection?.toString().trim()) return false;
+  const shell = shellEl.value;
+  if (!shell) return true;
+  const anchor = selection.anchorNode;
+  const focus = selection.focusNode;
+  return Boolean((anchor && shell.contains(anchor)) || (focus && shell.contains(focus)));
 }
 
 function resetReaderTap() {
@@ -643,7 +650,16 @@ function startReaderTap(event: PointerEvent) {
 
 function trackReaderTap(event: PointerEvent) {
   if (event.pointerId !== readerTap.pointerId || readerTap.moved) return;
-  readerTap.moved = Math.hypot(event.clientX - readerTap.startX, event.clientY - readerTap.startY) > 10;
+  if (Math.hypot(event.clientX - readerTap.startX, event.clientY - readerTap.startY) > 10) {
+    readerTap.moved = true;
+    hideFooter();
+  }
+}
+
+function handleReaderTouchMove() {
+  // 轻点屏幕时的微小抖动（未超出点击位移容差）不提前隐藏底栏；真正拖动时立即隐藏。
+  if (readerTap.pointerId !== -1 && !readerTap.moved) return;
+  hideFooter();
 }
 
 function finishReaderTap(event: PointerEvent) {
@@ -652,7 +668,11 @@ function finishReaderTap(event: PointerEvent) {
   const shell = event.currentTarget as HTMLElement;
   const rect = shell.getBoundingClientRect();
   const elapsed = performance.now() - readerTap.startedAt;
-  const relativeY = rect.height > 0 ? (event.clientY - rect.top) / rect.height : -1;
+  const viewportHeight = window.innerHeight || rect.bottom;
+  const visibleTop = Math.max(rect.top, 0);
+  const visibleBottom = Math.min(rect.bottom, viewportHeight);
+  const visibleHeight = visibleBottom - visibleTop;
+  const relativeY = visibleHeight > 0 ? (event.clientY - visibleTop) / visibleHeight : -1;
   const shouldToggle =
     !readerTap.moved &&
     !readerTap.selectionActive &&
@@ -679,6 +699,9 @@ function runFooterAction(event: 'bottom' | 'catalog' | 'next' | 'previous' | 'to
   switch (event) {
     case 'bottom':
       emit('bottom');
+      if (!currentInstance?.vnode.props?.onBottom) {
+        void scrollContentToBottom();
+      }
       break;
     case 'catalog':
       // 打开目录只弹窗，不改变阅读位置；选中条目后正文变化会由 content watch 归零。
@@ -704,6 +727,12 @@ async function scrollContentToTop() {
   await nextTick();
   const scroller = shellEl.value?.querySelector<HTMLElement>('.pc-reader-content');
   if (scroller) scroller.scrollTop = 0;
+}
+
+async function scrollContentToBottom() {
+  await nextTick();
+  const scroller = shellEl.value?.querySelector<HTMLElement>('.pc-reader-content');
+  scroller?.scrollTo({ behavior: 'smooth', top: scroller.scrollHeight });
 }
 
 function clearToolEdgeHideTimer() {

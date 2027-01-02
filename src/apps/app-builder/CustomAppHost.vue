@@ -1,5 +1,5 @@
 <template>
-  <section v-if="definition" class="pc-custom-app">
+  <section v-if="definition" class="pc-custom-app pc-app-fill">
     <section v-if="route.page === 'root'" class="pc-custom-page">
       <div class="pc-compact-toolbar">
         <label class="pc-search-field">
@@ -1061,6 +1061,13 @@ const regenerateFailedDraft = useFailedDraftRegeneration({
   min-width: 0;
   flex-direction: column;
   gap: 12px;
+}
+
+.pc-custom-detail-page {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  gap: 10px;
 }
 
 .pc-custom-create-actions {

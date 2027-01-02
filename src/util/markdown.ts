@@ -38,9 +38,20 @@ function flushParagraph(lines: string[], output: string[], splitLinesAsParagraph
   lines.length = 0;
 }
 
-function flushList(lines: string[], output: string[], tag: 'ol' | 'ul') {
+const MAX_HTML_OL_START = 2_147_483_647;
+
+function flushList(lines: string[], output: string[], tag: 'ol' | 'ul', start?: number) {
   if (!lines.length) return;
-  output.push(`<${tag}>${lines.map(line => `<li>${renderInline(line)}</li>`).join('')}</${tag}>`);
+  const openTag =
+    tag === 'ol' &&
+    typeof start === 'number' &&
+    Number.isInteger(start) &&
+    start >= 0 &&
+    start <= MAX_HTML_OL_START &&
+    start !== 1
+      ? `<ol start="${start}">`
+      : `<${tag}>`;
+  output.push(`${openTag}${lines.map(line => `<li>${renderInline(line)}</li>`).join('')}</${tag}>`);
   lines.length = 0;
 }
 
@@ -61,11 +72,13 @@ export function renderMarkdown(value: string, options?: RenderMarkdownOptions) {
   const lines = source.split('\n');
   let codeLines: string[] | null = null;
   let listTag: 'ol' | 'ul' | null = null;
+  let listStart: number | undefined;
 
   const flushActiveList = () => {
     if (!listTag) return;
-    flushList(listLines, output, listTag);
+    flushList(listLines, output, listTag, listStart);
     listTag = null;
+    listStart = undefined;
   };
 
   for (const rawLine of lines) {
@@ -120,12 +133,15 @@ export function renderMarkdown(value: string, options?: RenderMarkdownOptions) {
       continue;
     }
 
-    const ordered = /^\d+[.)]\s+(.+)$/.exec(line);
+    const ordered = /^(\d+)[.)]\s+(.+)$/.exec(line);
     if (ordered) {
       flushParagraph(paragraphLines, output, splitLinesAsParagraphs);
       if (listTag && listTag !== 'ol') flushActiveList();
-      listTag = 'ol';
-      listLines.push(ordered[1]);
+      if (!listTag) {
+        listTag = 'ol';
+        listStart = Number(ordered[1]);
+      }
+      listLines.push(ordered[2]);
       continue;
     }
 

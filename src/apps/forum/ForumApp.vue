@@ -1,5 +1,5 @@
 <template>
-  <section class="pc-forum-app">
+  <section class="pc-forum-app pc-app-fill">
     <ForumCatalogPage
       v-if="route.page === 'root'"
       :boards="boards"
@@ -1065,9 +1065,3 @@ const regenerateFailedDraft = useFailedDraftRegeneration({
   reparse: reparseFailedDraft,
 });
 </script>
-
-<style scoped>
-.pc-forum-app {
-  min-height: 100%;
-}
-</style>

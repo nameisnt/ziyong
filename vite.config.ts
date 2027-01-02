@@ -105,10 +105,15 @@ export default defineConfig(({ mode }) => {
           format: 'es',
           entryFileNames: '[name].js',
           chunkFileNames: '[name].[hash].chunk.js',
-          assetFileNames: assetInfo =>
-            imageAssetExtensions.has(path.extname(assetInfo.names[0] || '').toLowerCase())
-              ? 'images/[name].[ext]'
-              : '[name].[ext]',
+          assetFileNames: assetInfo => {
+            const fileName = assetInfo.names[0] || '';
+            const ext = path.extname(fileName).toLowerCase();
+            if (imageAssetExtensions.has(ext)) return 'images/[name].[ext]';
+            if (ext === '.css' && fileName !== 'index.css' && fileName !== 'visual-harness.css') {
+              return '[name].[hash].chunk.[ext]';
+            }
+            return '[name].[ext]';
+          },
           preserveModules: false,
         },
       },
