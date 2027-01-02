@@ -4,6 +4,14 @@ export const RUNNING_VERSION = manifest.version;
 export const RELEASE_SEEN_FIELD = 'sillytavern_phone_last_seen_release';
 export const RELEASE_HISTORY = [
   {
+    version: '1.2.49',
+    notes: [
+      '修复论坛与各阅读详情页的 Markdown 有序列表（1. / 2. / 3.）在条目间有空行、穿插说明段落或开启「行间空行」排版时全部重置为 1. 的问题，改为保留原有序号（<ol start="...">）并兼容非 1 开头与 2) 写法。',
+      '修复日记及其他详情页更新后点击正文不弹出「目录 / 置顶 / 置底」底栏的问题：为所有非入口懒加载样式（panel、DiaryApp 等）加上内容哈希文件名，彻底杜绝浏览器更新后复用旧 CSS 缓存导致的样式失配；同时加固阅读器点击判定（不被背后酒馆页面残留选区拦截、容忍触屏轻点 10px 内微抖、按可视视口高度计算中部触发区）。',
+      '同步排查并修复其余详情页的底栏与滚动缺陷：修复自制 App 详情页在长正文下容器高度撑爆导致底栏掉出屏幕外与无法置顶/置底的问题；补齐外部资料行详情页的「置顶 / 置底」滚动绑定并在共享阅读外壳增加置底保底滚动；为论坛详情根容器补齐 pc-app-fill 高度约束以增强跨浏览器稳定性。',
+    ],
+  },
+  {
     version: '1.2.48',
     notes: [
       '大幅瘦身单条内容导出与日常存盘体积（保持 JSON 肉眼可读并 100% 兼容旧版导出与重写）：单条导出与独立聊天存盘统一去除外层镜像重复（正文、回复、generationRecord、番外 generationRecords）、去除同版本重复的 generationReplay、清理被引用文章全文夹带；当来源 ranges 完整覆盖楼层号时不再逐楼展开几百行 messageIds 与番外冗余 sourceMessageIds（导入与读取时自动由 ranges 还原）；论坛新生成回复不再逐楼挂载无用的 reply.source，旧回复在编码与导出时自动剥离。',
